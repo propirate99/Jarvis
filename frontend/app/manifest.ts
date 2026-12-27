@@ -7,7 +7,7 @@ export default function manifest(): MetadataRoute.Manifest {
     id: "/",
     name: "JARVIS 1B — Personal Assistant",
     short_name: "JARVIS 1B",
-    description: "Your private personal management assistant.",
+    description: "A local-first assistant for managing budgets, assignments, events, recovery, and routines.",
     start_url: "/",
     scope: "/",
     display: "standalone",
