@@ -65,6 +65,7 @@ export function ModuleChat({
   draft,
   loading,
   error,
+  userInitial = "U",
   onDraftChange,
   onSend,
 }: {
@@ -73,6 +74,7 @@ export function ModuleChat({
   draft: string;
   loading: boolean;
   error: string;
+  userInitial?: string;
   onDraftChange: (value: string) => void;
   onSend: (text?: string) => void;
 }) {
@@ -143,7 +145,7 @@ export function ModuleChat({
                     {time && <time className="bubble-time" dateTime={message.createdAt}>{time}</time>}
                   </div>
                 )}
-                {message.role === "user" && <span className="mini-avatar user">P</span>}
+                {message.role === "user" && <span className="mini-avatar user">{userInitial}</span>}
               </div>
             );
           })}

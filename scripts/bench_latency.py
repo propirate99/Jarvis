@@ -113,10 +113,7 @@ def run_batch(client: httpx.Client, url: str, token: str, prompts: list[str], co
         msg = prompts[i % len(prompts)]
         # Reset thread every 4 turns to avoid runaway history variance across samples
         if i % 4 == 0:
-            client.delete(
-                f"{url}/api/modules/assistant/threads/main",
-                headers={"Authorization": f"Bearer {token}"},
-            )
+            client.delete(f"{url}/api/modules/assistant/threads/main")
         t0 = time.perf_counter()
         if extra_rtt_ms > 0:
             time.sleep(extra_rtt_ms / 1000.0)  # simulated one-trip handshake/upload RTT
@@ -127,10 +124,7 @@ def run_batch(client: httpx.Client, url: str, token: str, prompts: list[str], co
                 "POST",
                 f"{url}/api/modules/assistant/threads/main/stream",
                 json={"message": msg},
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Accept": "text/event-stream",
-                },
+                headers={"Accept": "text/event-stream"},
                 timeout=120.0,
             ) as resp:
                 resp.raise_for_status()
@@ -214,6 +208,14 @@ def main() -> None:
     try:
         wait_for_health(base_url)
         with httpx.Client() as client:
+            reg = client.post(
+                f"{base_url}/auth/signup",
+                json={"email": "bench@example.com", "password": "BenchStrong!2026", "display_name": "Bench"},
+            )
+            reg.raise_for_status()
+            client.cookies.update(reg.cookies)
+            client.headers.update({"X-CSRF-Token": reg.json()["csrf_token"]})
+            token = ""
             # Warmup 1 call (don't count cold load inside short batch)
             print("Warming up local Ollama model...", flush=True)
             t_cold = time.perf_counter()

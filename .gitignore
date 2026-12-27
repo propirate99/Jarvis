@@ -16,8 +16,12 @@ out/
 
 # Local databases and personal data
 data/*.db
+data/*.db-shm
+data/*.db-wal
 data/backups/
 data/memory/
+data/mail-outbox/
+data/.dev_encryption_key
 
 # macOS
 .DS_Store

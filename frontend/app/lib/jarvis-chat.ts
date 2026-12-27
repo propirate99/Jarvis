@@ -137,35 +137,47 @@ export function getBackendUrls() {
 }
 
 const THREAD = "main";
-const TOKEN_STORAGE_PREFIX = "jarvis_api_token:";
+let memoryCsrfToken = "";
+
+export function setCsrfToken(token: string): void {
+  memoryCsrfToken = token;
+}
+
+export function clearCsrfToken(): void {
+  memoryCsrfToken = "";
+}
+
+export function getCsrfToken(): string {
+  if (memoryCsrfToken) return memoryCsrfToken;
+  if (typeof document !== "undefined") {
+    const match = document.cookie.match(/(?:^|;\s*)jarvis_csrf=([^;]+)/);
+    if (match?.[1]) return decodeURIComponent(match[1]);
+  }
+  return "";
+}
 
 const threadPath = (moduleId: ModuleId) =>
   `/api/modules/${MODULE_BY_ID[moduleId].apiId}/threads/${THREAD}`;
 
-function tokenStorageKey(): string {
-  return `${TOKEN_STORAGE_PREFIX}${new URL(getApiBase(), window.location.href).origin}`;
-}
-
 async function authorizedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
-  let token = sessionStorage.getItem(tokenStorageKey());
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-
-  let response = await fetch(input, { ...init, headers, cache: "no-store" });
-  if (response.status !== 401 || typeof window === "undefined") return response;
-
-  const origin = new URL(getApiBase(), window.location.href).origin;
-  const entered = window.prompt(`Enter the JARVIS access key for ${origin}. It is kept only for this browser tab.`);
-  if (entered === null) return response;
-  token = entered.trim();
-  if (token.length < 32) {
-    throw new Error("The JARVIS access key must be at least 32 characters.");
+  const method = (init?.method ?? "GET").toUpperCase();
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+    const csrf = getCsrfToken();
+    if (csrf && !headers.has("X-CSRF-Token")) {
+      headers.set("X-CSRF-Token", csrf);
+    }
   }
 
-  sessionStorage.setItem(tokenStorageKey(), token);
-  headers.set("Authorization", `Bearer ${token}`);
-  response = await fetch(input, { ...init, headers, cache: "no-store" });
-  if (response.status === 401) sessionStorage.removeItem(tokenStorageKey());
+  const response = await fetch(input, {
+    ...init,
+    headers,
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (response.status === 401 && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("jarvis:unauthorized"));
+  }
   return response;
 }
 

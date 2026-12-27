@@ -23,18 +23,7 @@ if [[ ! -x "$ROOT/frontend/node_modules/.bin/next" ]]; then
   echo "ERROR: Frontend node_modules not found. Run 'npm install' inside frontend/ first." >&2
   exit 1
 fi
-if [[ -z "${JARVIS_API_TOKEN:-}" ]]; then
-  if ! command -v openssl >/dev/null 2>&1; then
-    echo "ERROR: openssl is required to generate the backend access key." >&2
-    exit 1
-  fi
-  JARVIS_API_TOKEN="$(openssl rand -hex 32)"
-fi
-if [[ ${#JARVIS_API_TOKEN} -lt 32 ]]; then
-  echo "ERROR: JARVIS_API_TOKEN must contain at least 32 characters." >&2
-  exit 1
-fi
-export JARVIS_API_TOKEN
+export JARVIS_ENV="${JARVIS_ENV:-development}"
 
 # ── Detect Mac's LAN IP (try en0 → en1 → en2) ────────────────────────────────
 WIFI_IP=""
@@ -109,7 +98,8 @@ echo "║  Backend API is loopback-only; use the UI proxy     ║"
 echo "║  Press Ctrl+C here to stop all servers cleanly      ║"
 echo "╚══════════════════════════════════════════════════════╝"
 echo ""
-printf 'JARVIS access key (enter in the browser prompt; keep private):\n%s\n\n' "$JARVIS_API_TOKEN"
+echo "Sign in or create an account in the browser when JARVIS opens."
+echo ""
 
 # ── Start FastAPI backend on loopback; mobile clients use the Next.js proxy ───
 (
