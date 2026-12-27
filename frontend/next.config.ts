@@ -14,6 +14,7 @@ const allowedDevOrigins = [
 const nextConfig: NextConfig = {
   // Static export ONLY for GitHub Pages CI/CD
   output: isGithubPages ? "export" : undefined,
+  trailingSlash: isGithubPages ? true : undefined,
   basePath: isGithubPages ? "/Jarvis" : "",
   assetPrefix: isGithubPages ? "/Jarvis/" : undefined,
   env: {
