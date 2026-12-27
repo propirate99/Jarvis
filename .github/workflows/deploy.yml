@@ -38,6 +38,7 @@ jobs:
       - name: Lint and type-check
         run: |
           npm run lint
+          npx next typegen
           npx tsc --noEmit
         working-directory: frontend
 
