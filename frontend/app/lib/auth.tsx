@@ -2,7 +2,17 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { z } from "zod";
-import { clearCsrfToken, getApiBase, getCsrfToken, setCsrfToken } from "./jarvis-chat";
+import {
+  clearCsrfToken,
+  getApiBase,
+  getCsrfToken,
+  isStaticBackendMissing,
+  isStaticPagesHost,
+  setCsrfToken,
+} from "./jarvis-chat";
+
+export const STATIC_HOST_MESSAGE =
+  "GitHub Pages only hosts the UI, not the JARVIS backend. Open http://localhost:3000 on your Mac, run ./start-tunnel.sh for an HTTPS link, or connect a backend URL below.";
 
 export type AuthUser = {
   id: string;
@@ -62,6 +72,9 @@ type AuthContextValue = {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 async function authRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  if (isStaticBackendMissing()) {
+    throw new Error(STATIC_HOST_MESSAGE);
+  }
   const base = getApiBase();
   const headers = new Headers(init?.headers);
   headers.set("Content-Type", "application/json");
@@ -80,7 +93,7 @@ async function authRequest<T>(path: string, init?: RequestInit): Promise<T> {
       cache: "no-store",
     });
   } catch (caught) {
-    if (base && caught instanceof TypeError) {
+    if (base && caught instanceof TypeError && !isStaticPagesHost()) {
       response = await fetch(path, {
         ...init,
         headers,
@@ -94,6 +107,9 @@ async function authRequest<T>(path: string, init?: RequestInit): Promise<T> {
 
   const data: unknown = await response.json().catch(() => ({}));
   if (!response.ok) {
+    if (response.status === 405 && isStaticPagesHost()) {
+      throw new Error(STATIC_HOST_MESSAGE);
+    }
     const detail = data && typeof data === "object" && "detail" in data ? data.detail : undefined;
     throw new Error(typeof detail === "string" ? detail : `Request failed (${response.status})`);
   }
@@ -127,6 +143,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   const refreshUser = useCallback(async () => {
+    if (isStaticBackendMissing()) {
+      clearCsrfToken();
+      setUser(null);
+      setLoading(false);
+      return null;
+    }
     try {
       const data = await authRequest<{ user: AuthUser; csrf_token?: string }>("/auth/me");
       if (data.csrf_token) setCsrfToken(data.csrf_token);
@@ -143,6 +165,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    const onUnauthorized = () => {
+      clearCsrfToken();
+      setUser(null);
+    };
+    window.addEventListener("jarvis:unauthorized", onUnauthorized);
+    if (isStaticBackendMissing()) {
+      Promise.resolve().then(() => {
+        if (!active) return;
+        clearCsrfToken();
+        setUser(null);
+        setLoading(false);
+      });
+      return () => {
+        active = false;
+        window.removeEventListener("jarvis:unauthorized", onUnauthorized);
+      };
+    }
     authRequest<{ user: AuthUser; csrf_token?: string }>("/auth/me")
       .then((data) => {
         if (!active) return;
@@ -157,11 +196,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .finally(() => {
         if (active) setLoading(false);
       });
-    const onUnauthorized = () => {
-      clearCsrfToken();
-      setUser(null);
-    };
-    window.addEventListener("jarvis:unauthorized", onUnauthorized);
     return () => {
       active = false;
       window.removeEventListener("jarvis:unauthorized", onUnauthorized);

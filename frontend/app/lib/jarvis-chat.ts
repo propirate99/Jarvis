@@ -40,6 +40,8 @@ function normalizeApiUrl(value: string): string {
   if (url.protocol === "http:" && !loopback) {
     throw new Error("Remote JARVIS backends must use HTTPS.");
   }
+  url.search = "";
+  url.hash = "";
   return url.toString().replace(/\/+$/, "");
 }
 
@@ -48,6 +50,29 @@ function safeNormalizeApiUrl(value: string): string | null {
     return normalizeApiUrl(value);
   } catch {
     return null;
+  }
+}
+
+export function isStaticPagesHost(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.location.hostname.toLowerCase().endsWith(".github.io");
+}
+
+export function setConfiguredApiUrl(rawUrl: string): string {
+  const cleanUrl = normalizeApiUrl(rawUrl);
+  try {
+    localStorage.setItem("jarvis_api_url", cleanUrl);
+  } catch {
+    // Storage may be disabled; caller can still use ?api= query parameter.
+  }
+  return cleanUrl;
+}
+
+export function clearConfiguredApiUrl(): void {
+  try {
+    localStorage.removeItem("jarvis_api_url");
+  } catch {
+    // Ignore storage errors.
   }
 }
 
@@ -104,21 +129,13 @@ export function getApiBase(): string {
     if (cleanEnv) return cleanEnv;
   }
 
-  // Dynamic hostname resolution for local development & Wi-Fi LAN
-  const host = window.location.hostname;
-  const isLocal =
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    /^192\.168\.\d+\.\d+$/.test(host) ||
-    /^10\.\d+\.\d+\.\d+$/.test(host) ||
-    /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(host);
+  // Use the same-origin proxy for local, LAN, emulator, and tunneled/full-stack hosts.
+  // Static GitHub Pages has no backend unless configured above.
+  return "";
+}
 
-  if (isLocal) {
-    return "";
-  }
-
-  // Hosted on GitHub Pages without configured tunnel defaults to local backend
-  return "http://127.0.0.1:8000";
+export function isStaticBackendMissing(): boolean {
+  return isStaticPagesHost() && !getApiBase();
 }
 
 export function getWsBase(): string {

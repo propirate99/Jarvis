@@ -1,78 +1,83 @@
 #!/usr/bin/env bash
-# start-tunnel.sh — Starts Cloudflare Quick Tunnel for remote access to JARVIS
+# start-tunnel.sh — Starts a same-origin Cloudflare HTTPS Tunnel for remote access to JARVIS
+#
+# Tunnels the Next.js UI proxy on port 3000 so auth cookies remain first-party
+# (Secure; HttpOnly; SameSite=Lax) across Chrome, Safari, iOS, and Android.
 
-set -e
+set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
-SERVER_PID=""
-# Check if backend is already listening on port 8000
-if ! curl -sf http://localhost:8000/health >/dev/null 2>&1; then
-  echo "Backend not detected on port 8000. Starting JARVIS servers..."
-  ./start-mobile.sh &
-  SERVER_PID=$!
-  # Wait for backend to be ready
-  for i in {1..30}; do
-    if curl -sf http://localhost:8000/health >/dev/null 2>&1; then
-      break
-    fi
-    sleep 1
-  done
-else
-  echo "JARVIS backend already running on port 8000."
+if ! command -v cloudflared >/dev/null 2>&1; then
+  echo "Error: cloudflared is not installed. Run: brew install cloudflared" >&2
+  exit 1
 fi
 
+LOG_FILE="$(mktemp)"
+SERVER_PID=""
+TUNNEL_PID=""
+
+cleanup() {
+  echo ""
+  echo "Stopping Cloudflare tunnel..."
+  [[ -n "$TUNNEL_PID" ]] && kill "$TUNNEL_PID" 2>/dev/null || true
+  if [[ -n "$SERVER_PID" ]]; then
+    echo "Stopping JARVIS server process ($SERVER_PID)..."
+    kill "$SERVER_PID" 2>/dev/null || true
+  fi
+  rm -f "$LOG_FILE"
+  echo "Done."
+}
+trap cleanup INT TERM EXIT
+
 echo "Starting Cloudflare HTTPS Tunnel..."
-LOG_FILE=$(mktemp)
-cloudflared tunnel --url http://localhost:8000 > "$LOG_FILE" 2>&1 &
+cloudflared tunnel --url http://localhost:3000 > "$LOG_FILE" 2>&1 &
 TUNNEL_PID=$!
 
 # Wait until trycloudflare URL appears
 TUNNEL_URL=""
-for i in {1..30}; do
+for _ in {1..30}; do
   TUNNEL_URL="$(grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$LOG_FILE" | head -n 1 || true)"
-  if [ -n "$TUNNEL_URL" ]; then
+  if [[ -n "$TUNNEL_URL" ]]; then
     break
   fi
   sleep 1
 done
 
-if [ -z "$TUNNEL_URL" ]; then
+if [[ -z "$TUNNEL_URL" ]]; then
   echo "Error: Failed to obtain Cloudflare tunnel URL." >&2
   cat "$LOG_FILE" >&2
-  kill "$TUNNEL_PID" 2>/dev/null || true
-  [[ -n "$SERVER_PID" ]] && kill "$SERVER_PID" 2>/dev/null || true
-  rm -f "$LOG_FILE"
   exit 1
 fi
 
-FULL_LINK="https://propirate99.github.io/Jarvis/?api=$TUNNEL_URL"
+# Start/restart JARVIS servers with the exact tunnel origin allowlisted for CSRF/CORS
+echo "Starting JARVIS servers for $TUNNEL_URL ..."
+JARVIS_WEB_ORIGIN="$TUNNEL_URL" ./start-mobile.sh &
+SERVER_PID=$!
 
-echo ""
-echo "========================================================"
-echo "JARVIS Live Mobile Link:"
-echo "$FULL_LINK"
-echo "========================================================"
-echo ""
-echo "Open this link on your phone, then enter the access key printed by the backend startup."
-echo "The key is not included in the link. Keep it private."
-echo "Press Ctrl+C to terminate the tunnel."
-
-# Clean up processes on Ctrl+C or script termination
-cleanup() {
-  echo ""
-  echo "Stopping Cloudflare tunnel..."
-  kill "$TUNNEL_PID" 2>/dev/null || true
-  if [ -n "$SERVER_PID" ]; then
-    echo "Stopping server process ($SERVER_PID)..."
-    kill "$SERVER_PID" 2>/dev/null || true
+READY=0
+for _ in {1..60}; do
+  if curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1 && curl -sf http://127.0.0.1:3000/login >/dev/null 2>&1; then
+    READY=1
+    break
   fi
-  rm -f "$LOG_FILE"
-  echo "Done."
-  exit 0
-}
+  sleep 1
+done
 
-trap cleanup INT TERM EXIT
+if [[ "$READY" -ne 1 ]]; then
+  echo "Error: JARVIS servers did not become ready in time." >&2
+  exit 1
+fi
+
+echo ""
+echo "========================================================"
+echo "JARVIS Live HTTPS Link (works on any device/browser):"
+echo "$TUNNEL_URL"
+echo "========================================================"
+echo ""
+echo "Open this link on your phone, tablet, or computer and sign in with your User ID and password."
+echo "Press Ctrl+C to terminate the tunnel and servers."
+
 wait "$TUNNEL_PID"
 
