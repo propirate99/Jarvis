@@ -55,7 +55,8 @@ echo "JARVIS Live Mobile Link:"
 echo "$FULL_LINK"
 echo "========================================================"
 echo ""
-echo "Tip: Open this link on your phone (or any remote browser)."
+echo "Open this link on your phone, then enter the access key printed by the backend startup."
+echo "The key is not included in the link. Keep it private."
 echo "Press Ctrl+C to terminate the tunnel."
 
 # Clean up processes on Ctrl+C or script termination

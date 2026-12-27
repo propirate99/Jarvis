@@ -8,18 +8,21 @@ from pathlib import Path
 from typing import Literal
 
 import asyncio
+import hmac
 import json
 import os
+import time
 
 import httpx
 from fastapi import FastAPI, HTTPException, Path as FastPath, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.jarvis_core import (
     ALLOWED_MODULES,
     MODULE_SYSTEM_PROMPTS,
+    SECURITY_SYSTEM_RULES,
     format_module_records,
     precheck,
     scrub,
@@ -44,18 +47,67 @@ app = FastAPI(
 )
 
 # ----------------------------------------------------------------
-# Request logging middleware: helps verify traffic from mobile devices
+# Access control and request safeguards
 # ----------------------------------------------------------------
+MAX_REQUEST_BYTES = 64 * 1024
+RATE_LIMIT_REQUESTS = 120
+RATE_LIMIT_WINDOW_SECONDS = 60
+_request_counts: dict[str, tuple[float, int]] = {}
+
+
 @app.middleware("http")
-async def log_requests(request: Request, call_next):
-    client_ip = request.client.host if request.client else "unknown"
-    origin = request.headers.get("origin", "-")
-    response = await call_next(request)
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] {client_ip} {request.method} {request.url.path} -> {response.status_code} (origin: {origin})", flush=True)
+async def protect_api(request: Request, call_next):
+    response: JSONResponse | None = None
+    if request.url.path != "/health" and request.method != "OPTIONS":
+        configured_token = os.environ.get("JARVIS_API_TOKEN", "").strip()
+        if len(configured_token) < 32:
+            response = JSONResponse(
+                status_code=503,
+                content={"detail": "Backend access key is not configured. Set JARVIS_API_TOKEN to a random value of at least 32 characters."},
+            )
+        else:
+            client_ip = request.client.host if request.client else "unknown"
+            now = time.monotonic()
+            window_start, count = _request_counts.get(client_ip, (now, 0))
+            if now - window_start >= RATE_LIMIT_WINDOW_SECONDS:
+                window_start, count = now, 0
+            if count >= RATE_LIMIT_REQUESTS:
+                response = JSONResponse(status_code=429, content={"detail": "Too many requests. Please wait and try again."})
+            else:
+                _request_counts[client_ip] = (window_start, count + 1)
+                if len(_request_counts) > 10_000:
+                    _request_counts.clear()
+                    _request_counts[client_ip] = (window_start, count + 1)
+
+                authorization = request.headers.get("authorization", "")
+                provided_token = authorization.removeprefix("Bearer ").strip()
+                if not authorization.startswith("Bearer ") or not hmac.compare_digest(provided_token, configured_token):
+                    response = JSONResponse(status_code=401, content={"detail": "A valid JARVIS access key is required."})
+                else:
+                    content_length = request.headers.get("content-length")
+                    if content_length:
+                        try:
+                            too_large = int(content_length) > MAX_REQUEST_BYTES
+                        except ValueError:
+                            too_large = True
+                        if too_large:
+                            response = JSONResponse(status_code=413, content={"detail": "Request body is too large."})
+
+    if response is None:
+        response = await call_next(request)
+
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if request.url.path not in {"/docs", "/redoc"}:
+        response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+    if request.url.path != "/health":
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 # ----------------------------------------------------------------
-# CORS: Permissive for all LAN origins (192.168.x.x, 10.x.x.x, 172.x.x.x, localhost)
+# CORS: explicit origins only; CORS is not a replacement for the access key.
 # ----------------------------------------------------------------
 _extra_origins: list[str] = []
 _jarvis_web_origin = os.environ.get("JARVIS_WEB_ORIGIN", "").strip()
@@ -64,16 +116,15 @@ if _jarvis_web_origin:
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|[a-zA-Z0-9-]+\.trycloudflare\.com)(:\d+)?$",
     allow_origins=[
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "https://propirate99.github.io",
         *_extra_origins,
     ],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
@@ -871,7 +922,7 @@ async def execute_isolated_chat(module_id: str, message: str) -> dict:
     records_block = format_module_records(mod_id, records_slice)
     module_history = get_recent_messages(mod_id, limit=12)
 
-    prompt_content = MODULE_SYSTEM_PROMPTS.get(mod_id, MODULE_SYSTEM_PROMPTS["overview"])
+    prompt_content = MODULE_SYSTEM_PROMPTS.get(mod_id, MODULE_SYSTEM_PROMPTS["overview"]) + "\n" + SECURITY_SYSTEM_RULES
     messages = [
         {"role": "system", "content": prompt_content},
         {"role": "system", "content": records_block},
@@ -954,7 +1005,7 @@ async def stream_isolated_chat(module_id: str, message: str):
     records_block = format_module_records(mod_id, records_slice)
     module_history = get_recent_messages(mod_id, limit=12)
 
-    prompt_content = MODULE_SYSTEM_PROMPTS.get(mod_id, MODULE_SYSTEM_PROMPTS["overview"])
+    prompt_content = MODULE_SYSTEM_PROMPTS.get(mod_id, MODULE_SYSTEM_PROMPTS["overview"]) + "\n" + SECURITY_SYSTEM_RULES
     ollama_messages = [
         {"role": "system", "content": prompt_content},
         {"role": "system", "content": records_block},
@@ -988,7 +1039,6 @@ async def stream_isolated_chat(module_id: str, message: str):
                     token = chunk.get("message", {}).get("content", "")
                     if token:
                         full_reply_parts.append(token)
-                        yield "data: " + json.dumps({"delta": token}) + "\n\n"
                     if chunk.get("done"):
                         break
     except httpx.TimeoutException:
@@ -1003,6 +1053,9 @@ async def stream_isolated_chat(module_id: str, message: str):
     # --- persist full turn ---
     raw_reply = "".join(full_reply_parts)
     reply, keep = scrub(raw_reply)
+
+    if reply:
+        yield "data: " + json.dumps({"delta": reply}) + "\n\n"
 
     msg_id = 0
     created_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
@@ -1019,11 +1072,11 @@ async def chat_module(payload: ChatRequest, module_id: str = FastPath(...)):
     return await execute_isolated_chat(module_id, payload.message)
 
 
-# SSE streaming endpoint: GET /chat/{module_id}/stream?message=…
-@app.get("/chat/{module_id}/stream")
-async def chat_module_stream(module_id: str = FastPath(...), message: str = Query(..., min_length=1, max_length=4000)):
+# SSE streaming endpoint: POST /chat/{module_id}/stream
+@app.post("/chat/{module_id}/stream")
+async def chat_module_stream(payload: ChatRequest, module_id: str = FastPath(...)):
     return StreamingResponse(
-        stream_isolated_chat(module_id, message),
+        stream_isolated_chat(module_id, payload.message),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -1034,15 +1087,15 @@ async def chat_module_stream(module_id: str = FastPath(...), message: str = Quer
     )
 
 
-# SSE streaming for the RESTful /api/modules path: GET /api/modules/{id}/threads/{t}/stream?message=…
-@app.get("/api/modules/{module_id}/threads/{thread_id}/stream")
+# SSE streaming for the RESTful /api/modules path.
+@app.post("/api/modules/{module_id}/threads/{thread_id}/stream")
 async def api_thread_stream(
+    payload: ChatRequest,
     module_id: str,
     thread_id: str = "main",
-    message: str = Query(..., min_length=1, max_length=4000),
 ):
     return StreamingResponse(
-        stream_isolated_chat(module_id, message),
+        stream_isolated_chat(module_id, payload.message),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -1060,6 +1113,17 @@ async def api_thread_stream(
 @app.websocket("/ws")
 @app.websocket("/ws/{module_id}")
 async def websocket_chat_endpoint(websocket: WebSocket, module_id: str = "overview"):
+    configured_token = os.environ.get("JARVIS_API_TOKEN", "").strip()
+    authorization = websocket.headers.get("authorization", "")
+    provided_token = authorization.removeprefix("Bearer ").strip()
+    if (
+        len(configured_token) < 32
+        or not authorization.startswith("Bearer ")
+        or not hmac.compare_digest(provided_token, configured_token)
+    ):
+        await websocket.close(code=4401, reason="A valid JARVIS access key is required.")
+        return
+
     await websocket.accept()
     client_host = websocket.client.host if websocket.client else "unknown"
     print(f"[{datetime.now().strftime('%H:%M:%S')}] [WS] Client {client_host} connected (module: {module_id})", flush=True)
@@ -1083,13 +1147,16 @@ async def websocket_chat_endpoint(websocket: WebSocket, module_id: str = "overvi
                 continue
 
             target_module = data.get("module_id", module_id)
-            user_msg = data.get("message", "").strip()
-            if not user_msg:
+            user_msg = data.get("message", "")
+            if not isinstance(user_msg, str) or not user_msg.strip():
                 await websocket.send_json({"type": "error", "error": "Message cannot be empty."})
+                continue
+            if len(user_msg) > 4000:
+                await websocket.send_json({"type": "error", "error": "Message cannot exceed 4000 characters."})
                 continue
 
             # Stream tokens to WebSocket client in real-time
-            async for sse_chunk in stream_isolated_chat(target_module, user_msg):
+            async for sse_chunk in stream_isolated_chat(target_module, user_msg.strip()):
                 if sse_chunk.startswith("data: "):
                     body = sse_chunk[6:].strip()
                     if body == "[DONE]":

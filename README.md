@@ -8,7 +8,7 @@ No chat or domain data leaves the machine unless you explicitly configure a remo
 
 - Isolated conversation memory for every workspace
 - Budget, assignment, event, recovery, and activity record management
-- Server-Sent Events and WebSocket streaming
+- Filtered Server-Sent Events and WebSocket chat
 - SQLite persistence
 - Deterministic record queries for reliable financial and personal-data answers
 - Mobile and LAN access
@@ -54,10 +54,12 @@ Start and configure the local AI runtime used by the backend, keeping the provid
 ```bash
 cd backend
 uv sync
+export JARVIS_API_TOKEN="$(openssl rand -hex 32)"
+printf 'JARVIS access key (keep private): %s\n' "$JARVIS_API_TOKEN"
 uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Backend API documentation is available at [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs). The health endpoint is [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health).
+Enter the access key in the browser prompt when JARVIS first connects. It is kept only in that browser tab. The health endpoint is available at [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health); API routes and documentation require the key.
 
 ### 3. Start the frontend
 
@@ -73,12 +75,14 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ## Configuration
 
-Copy `.env.example` to `.env` or export the variables in your shell. This project does not require secrets for local use.
+The backend requires `JARVIS_API_TOKEN` to be at least 32 characters; generate one with `openssl rand -hex 32`. The mobile helper generates an ephemeral key if one is not supplied, prints it in the terminal, and keeps the backend bound to loopback behind the Next.js proxy.
 
 | Variable | Used by | Default | Purpose |
 | --- | --- | --- | --- |
 | `NEXT_PUBLIC_JARVIS_API_URL` | Frontend | `http://127.0.0.1:8000` | FastAPI backend URL |
 | `NEXT_PUBLIC_API_URL` | Frontend | — | Alternate backend URL override |
+| `JARVIS_API_TOKEN` | Backend | Required | Shared bearer key for all data and chat APIs |
+| `JARVIS_BACKEND_URL` | Frontend server | `http://127.0.0.1:8000` | Internal Next.js rewrite target; not exposed to the browser |
 | `JARVIS_ALLOWED_DEV_ORIGINS` | Frontend | — | Comma-separated additional Next.js development origins |
 | `JARVIS_WEB_ORIGIN` | Backend | — | Additional allowed web origin |
 | `GITHUB_PAGES` | Frontend | `false` | Enables static GitHub Pages export |
@@ -120,7 +124,7 @@ npm run build
 
 ## Mobile and LAN Access
 
-On macOS, the mobile helper starts the backend and frontend on the network interface:
+On macOS, the mobile helper exposes the frontend on the LAN while keeping the API bound to loopback and proxying API calls through the frontend:
 
 ```bash
 ./start-mobile.sh
@@ -133,6 +137,7 @@ To expose the local backend through a Cloudflare Quick Tunnel:
 ```
 
 `cloudflared` must be installed and available on `PATH`.
+The tunnel link contains no access key; enter the key printed by the server startup. Use the tunnel for remote access rather than exposing the backend port directly.
 
 ## Deployment
 
@@ -144,5 +149,9 @@ GitHub Pages hosts static frontend assets only. It does not run the local AI or 
 
 - JARVIS stores domain records and chat history in local SQLite.
 - Workspace chats are isolated in the backend and frontend.
+- Every API and WebSocket operation requires the shared bearer key; failed or unconfigured access is denied. Requests are rate-limited, large declared request bodies are rejected, API responses are marked non-cacheable, and CORS is restricted to explicit origins.
+- Chat prompts treat messages and saved records as untrusted data. Jailbreak-pattern requests and credential-shaped model outputs are blocked as defense in depth; no prompt filter can guarantee that a language model is immune to every jailbreak.
+- Generated replies are buffered until output filtering finishes, so a credential-shaped token is never sent as an early stream fragment.
+- The mobile helper binds the API to loopback. The shared access key is not an account system; only use LAN mode on a trusted network, and use HTTPS when accessing JARVIS remotely.
 - The assistant is not a medical, clinical, or emergency service.
 - Recovery content should not replace professional care.

@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const isGithubPages = process.env.GITHUB_PAGES === "true" || process.env.GITHUB_ACTIONS === "true";
-const BACKEND_URL = process.env.NEXT_PUBLIC_JARVIS_API_URL ?? "http://127.0.0.1:8000";
+const BACKEND_URL = process.env.JARVIS_BACKEND_URL ?? "http://127.0.0.1:8000";
 
 const rawAllowedOrigins = process.env.JARVIS_ALLOWED_DEV_ORIGINS || "";
 const allowedDevOrigins = [

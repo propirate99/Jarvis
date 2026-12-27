@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # start-mobile.sh — JARVIS Mobile Mode
 #
-# Starts FastAPI + Next.js bound to 0.0.0.0, so any device on the same
-# Wi-Fi network can access the full JARVIS UI with real-time streaming.
+# Exposes the Next.js UI to the LAN while keeping FastAPI bound to loopback.
 #
 # Usage:  ./start-mobile.sh
 # Stop :  Ctrl+C  (both servers are terminated cleanly)
@@ -24,6 +23,18 @@ if [[ ! -x "$ROOT/frontend/node_modules/.bin/next" ]]; then
   echo "ERROR: Frontend node_modules not found. Run 'npm install' inside frontend/ first." >&2
   exit 1
 fi
+if [[ -z "${JARVIS_API_TOKEN:-}" ]]; then
+  if ! command -v openssl >/dev/null 2>&1; then
+    echo "ERROR: openssl is required to generate the backend access key." >&2
+    exit 1
+  fi
+  JARVIS_API_TOKEN="$(openssl rand -hex 32)"
+fi
+if [[ ${#JARVIS_API_TOKEN} -lt 32 ]]; then
+  echo "ERROR: JARVIS_API_TOKEN must contain at least 32 characters." >&2
+  exit 1
+fi
+export JARVIS_API_TOKEN
 
 # ── Detect Mac's LAN IP (try en0 → en1 → en2) ────────────────────────────────
 WIFI_IP=""
@@ -37,8 +48,6 @@ if [[ -z "$WIFI_IP" ]]; then
 fi
 
 WEB_ORIGIN="http://${WIFI_IP}:3000"
-API_URL="http://${WIFI_IP}:8000"
-WS_URL="ws://${WIFI_IP}:8000/ws"
 
 # ── Automatically clear stale processes on ports 8000 & 3000 ─────────────────
 for PORT in 8000 3000; do
@@ -53,8 +62,8 @@ done
 ENV_FILE="$ROOT/frontend/.env.local"
 mkdir -p "$(dirname "$ENV_FILE")"
 TMP_ENV="$(mktemp)"
-[[ -f "$ENV_FILE" ]] && grep -v '^NEXT_PUBLIC_JARVIS_API_URL=' "$ENV_FILE" >"$TMP_ENV" || true
-printf 'NEXT_PUBLIC_JARVIS_API_URL=%s\n' "$API_URL" >>"$TMP_ENV"
+[[ -f "$ENV_FILE" ]] && grep -Ev '^(NEXT_PUBLIC_API_URL|NEXT_PUBLIC_JARVIS_API_URL|JARVIS_BACKEND_URL)=' "$ENV_FILE" >"$TMP_ENV" || true
+printf 'JARVIS_BACKEND_URL=http://127.0.0.1:8000\n' >>"$TMP_ENV"
 mv "$TMP_ENV" "$ENV_FILE"
 
 # ── Clean previous build artifacts & stale caches ────────────────────────────
@@ -65,7 +74,7 @@ rm -rf "$ROOT/frontend/.next" "$ROOT/frontend/out"
 echo "Building optimized frontend assets..."
 (
   cd "$ROOT/frontend"
-  export NEXT_PUBLIC_JARVIS_API_URL="$API_URL"
+  unset NEXT_PUBLIC_API_URL NEXT_PUBLIC_JARVIS_API_URL NEXT_PUBLIC_JARVIS_API
   ./node_modules/.bin/next build
 )
 
@@ -89,21 +98,19 @@ echo "╠═══════════════════════�
 printf "║  Mac Wi-Fi IP   : %-34s ║\n" "$WIFI_IP"
 printf "║  Mobile Browser : %-34s ║\n" "$WEB_ORIGIN"
 printf "║  Local Mac Web  : %-34s ║\n" "http://localhost:3000"
-printf "║  Backend API    : %-34s ║\n" "$API_URL"
-printf "║  WebSocket URL  : %-34s ║\n" "$WS_URL"
 echo "╠══════════════════════════════════════════════════════╣"
 echo "║  On phone: same Wi-Fi -> open Mobile Browser URL   ║"
-echo "║  SSE + WebSockets stream tokens in real-time        ║"
+echo "║  Backend API is loopback-only; use the UI proxy     ║"
 echo "║  Press Ctrl+C here to stop all servers cleanly      ║"
 echo "╚══════════════════════════════════════════════════════╝"
 echo ""
+printf 'JARVIS access key (enter in the browser prompt; keep private):\n%s\n\n' "$JARVIS_API_TOKEN"
 
-# ── Start FastAPI backend (binds to 0.0.0.0:8000) ────────────────────────────
+# ── Start FastAPI backend on loopback; mobile clients use the Next.js proxy ───
 (
   cd "$ROOT/backend"
-  export JARVIS_WEB_ORIGIN="$WEB_ORIGIN"
   exec .venv/bin/uvicorn app.main:app \
-    --host 0.0.0.0 \
+    --host 127.0.0.1 \
     --port 8000 \
     --reload
 ) &
@@ -112,7 +119,7 @@ BACKEND_PID=$!
 # ── Start Next.js frontend in production mode (instant hydration on phones) ──
 (
   cd "$ROOT/frontend"
-  export NEXT_PUBLIC_JARVIS_API_URL="$API_URL"
+  unset NEXT_PUBLIC_API_URL NEXT_PUBLIC_JARVIS_API_URL NEXT_PUBLIC_JARVIS_API
   exec ./node_modules/.bin/next start --hostname 0.0.0.0 --port 3000
 ) &
 FRONTEND_PID=$!

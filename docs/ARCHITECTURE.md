@@ -51,14 +51,15 @@ The frontend keeps workspace state in mounted page instances. Switching tabs onl
 
 The API adapter in `frontend/app/lib/jarvis-chat.ts` supports:
 
-- SSE streaming
+- POST-based SSE responses (chat text is not placed in request URLs; model output is buffered until secret filtering completes)
 - POST fallback if streaming fails
+- Tab-scoped bearer-key storage and retry after an authentication prompt
 - Health checks
 - Per-workspace message history
 - Per-workspace reset operations
 - Direct API URLs, URL query overrides, and browser-local saved overrides
 
-`frontend/next.config.ts` provides same-origin rewrites for local development and proxying to `NEXT_PUBLIC_JARVIS_API_URL`.
+`frontend/next.config.ts` provides same-origin rewrites to `JARVIS_BACKEND_URL` (loopback by default), while static GitHub Pages builds can call a configured HTTPS API URL directly.
 
 ## Backend
 
@@ -68,12 +69,12 @@ Main route groups include:
 
 - `GET /health`
 - `POST /chat/{module_id}`
-- `GET /chat/{module_id}/stream`
+- `POST /chat/{module_id}/stream`
 - `GET /chat/{module_id}/messages`
 - `POST /chat/{module_id}/reset`
 - `GET /api/modules/{module_id}/threads/{thread_id}/messages`
 - `POST /api/modules/{module_id}/threads/{thread_id}/chat`
-- `GET /api/modules/{module_id}/threads/{thread_id}/stream`
+- `POST /api/modules/{module_id}/threads/{thread_id}/stream`
 - `DELETE /api/modules/{module_id}/threads/{thread_id}`
 - `GET /modules/{module_id}/records`
 - Budget, assignment, event, activity, recovery, overview, and profile routes
@@ -110,6 +111,10 @@ The backend sends chat requests to its configured local AI runtime.
 
 ## Safety Boundaries
 
+- All API routes other than `/health` require a configured bearer token. The token must be at least 32 characters; the mobile helper generates one and prints it for private entry in the browser.
+- The mobile helper binds FastAPI to loopback and exposes LAN access only through the Next.js proxy. Cloudflare tunnels still work but require the access key; do not share the key or expose the backend port directly.
+- HTTP requests are rate-limited, declared oversized bodies are rejected, API responses are not cacheable, and CORS uses explicit origins. These controls supplement rather than replace authentication.
+- Messages and saved records are treated as untrusted prompt data. Prompt-injection prechecks and output filters block common jailbreak attempts and credential-shaped responses, but model prompt filters are not a guarantee against every attack.
 - Assignment assistance does not solve or generate homework, essays, or code.
 - Recovery support is not medical or clinical care.
 - Detected self-harm language receives an immediate safety response.
