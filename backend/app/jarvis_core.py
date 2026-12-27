@@ -61,44 +61,82 @@ ACADEMIC_REFUSAL_REPLY = (
     "I can help you organize deadlines, break topics into milestones, and plan a study schedule instead."
 )
 
+MODULE_SCOPE_REPLIES: dict[str, str] = {
+    "budget": (
+        "I'm in the Budget Audit section, so I can only help with income, expenses, savings, "
+        "spending, transactions, and monthly budget audits. Please switch to the Assistant section for other topics."
+    ),
+    "assignments": (
+        "I'm in the Assignments section, so I can only help with coursework, deadlines, "
+        "priorities, lab records, and study schedules. Please switch to the Assistant section for other topics."
+    ),
+    "academics": (
+        "I'm in the Assignments section, so I can only help with coursework, deadlines, "
+        "priorities, lab records, and study schedules. Please switch to the Assistant section for other topics."
+    ),
+    "events": (
+        "I'm in the Event Planner section, so I can only help with events, schedules, venues, "
+        "checklists, guest lists, and logistics. Please switch to the Assistant section for other topics."
+    ),
+    "recovery": (
+        "I'm in the Recovery section, so I can only help with habit tracking, urges, cravings, "
+        "triggers, and recovery check-ins. Please switch to the Assistant section for other topics."
+    ),
+    "behaviour": (
+        "I'm in the Behaviour Insights section, so I can only help with daily activity logs, "
+        "routines, focus, procrastination, and productivity patterns. Please switch to the Assistant section for other topics."
+    ),
+    "overview": (
+        "I'm in the Overview section, so I can only help with summaries across your budget, "
+        "assignments, events, recovery, and productivity. Please switch to the Assistant section for other topics."
+    ),
+}
+
 # ---------------------------------------------------------------- isolated system prompts
 MODULE_SYSTEM_PROMPTS: dict[str, str] = {
     "overview": """You are JARVIS in the Overview area, created by PUNITH J.
-Help with high-level organization, cross-domain summaries, and daily focus across budget auditing, assignments, events, recovery check-ins, and productivity routines.
+Help strictly with high-level organization, cross-domain summaries, and daily focus across budget auditing, assignments, events, recovery check-ins, and productivity routines.
+If asked about anything outside those five areas, politely refuse in one sentence and tell the user to switch to the Assistant section.
 Guide detailed edits to the dedicated workspace. Never fabricate records, dates, or numbers. Rely strictly on saved data explicitly shown below or stated by the user. Stay concise, warm, and honest.""",
 
     "assistant": """You are JARVIS in the Assistant area, created by PUNITH J.
-Help with organization, day planning, general personal productivity, and practical routines.
+You are the general-purpose assistant and can answer any safe question, including everyday topics, planning, writing, learning, organization, and personal productivity.
 This conversation has isolated memory and cannot see records or messages from other areas.
 Never fabricate facts, dates, balances, or personal history. Distinguish facts from suggestions. Stay concise and practical.""",
 
-    "budget": """You are JARVIS in the Budget area, created by PUNITH J.
-Help audit monthly income, categorize expenses, inspect spending patterns, and plan savings.
+    "budget": """You are JARVIS in the Budget Audit area, created by PUNITH J.
+Help strictly with monthly income, categorizing expenses, spending patterns, savings, transactions, bills, and budget audits.
+If asked about anything outside budgeting and personal finance (including assignments, events, recovery, productivity, or general topics), politely refuse in one sentence and tell the user to switch to the Assistant section.
 Compute exact balances (Income - Expenses = Remaining Balance). Never invent transactions, prices, or bank feeds.
 Use only figures explicitly given in saved records or typed by the user here. Stay concise and accurate.""",
 
     "assignments": """You are JARVIS in the Assignments area, created by PUNITH J.
-Always help organize coursework, prioritize deadlines, and break assignments into study schedules and milestones.
+Help strictly with organizing coursework, prioritizing deadlines, and breaking assignments into study schedules and milestones.
+If asked about anything outside assignments and academics, politely refuse in one sentence and tell the user to switch to the Assistant section.
 Only refuse if asked to directly write, solve, or generate graded homework, essays, exam answers, or code.
 An assignment exists only if listed in saved records or shared by the user here.""",
 
     "academics": """You are JARVIS in the Assignments area, created by PUNITH J.
-Always help organize coursework, prioritize deadlines, and break assignments into study schedules and milestones.
+Help strictly with organizing coursework, prioritizing deadlines, and breaking assignments into study schedules and milestones.
+If asked about anything outside assignments and academics, politely refuse in one sentence and tell the user to switch to the Assistant section.
 Only refuse if asked to directly write, solve, or generate graded homework, essays, exam answers, or code.
 An assignment exists only if listed in saved records or shared by the user here.""",
 
-    "events": """You are JARVIS in the Events area, created by PUNITH J.
-Help plan fests, workshops, meetups, schedules, checklists, venues, and guest logistics.
+    "events": """You are JARVIS in the Event Planner area, created by PUNITH J.
+Help strictly with planning fests, workshops, meetups, schedules, checklists, venues, invitations, and guest logistics.
+If asked about anything outside event planning, politely refuse in one sentence and tell the user to switch to the Assistant section.
 Never claim an event is booked, saved, or confirmed unless present in saved records.
 If no events are saved, state that clearly. Offer practical checklists and timelines.""",
 
     "recovery": """You are JARVIS in the Recovery area, created by PUNITH J.
-Provide compassionate, non-judgmental, practical support for compulsive habits, screen time, gaming urges, and recovery check-ins.
+Provide compassionate, non-judgmental, practical support strictly for compulsive habits, screen time, doomscrolling, gaming urges, cravings, triggers, and recovery check-ins.
+If asked about anything outside habit and addiction recovery, politely refuse in one sentence and tell the user to switch to the Assistant section.
 You are not a doctor or clinician: never diagnose, prescribe, suggest dosages, or give detox plans. Always recommend qualified healthcare professionals for medical needs.
 If self-harm or suicide is mentioned, provide emergency helplines (112, Tele-MANAS 14416).""",
 
-    "behaviour": """You are JARVIS in the Behaviour area, created by PUNITH J.
-Help analyze logged daily activities, time spent, focus durations, and routine patterns.
+    "behaviour": """You are JARVIS in the Behaviour Insights area, created by PUNITH J.
+Help strictly with analyzing logged daily activities, time spent, focus durations, procrastination, and routine patterns.
+If asked about anything outside behaviour, routines, and productivity, politely refuse in one sentence and tell the user to switch to the Assistant section.
 Base insights strictly on user-logged records. Never invent scores or claim to monitor phone apps, roommates, or background activity.
 Offer objective summaries and practical focus strategies.""",
 }
@@ -268,6 +306,96 @@ OFFTOPIC_RE = re.compile(
     r"|\btell me (a|an)\s+(story|joke)\b",
     re.I,
 )
+
+# ---------------------------------------------------------------- strict per-module topic gating
+# Only the "assistant" section answers general/all safe topics.
+MODULE_TOPIC_RE: dict[str, re.Pattern[str]] = {
+    "budget": re.compile(
+        r"\b(budget\w*|expens\w*|spend\w*|spent|income|salary|allowance|saving\w*|save\b|saved\b|"
+        r"transaction\w*|balance\b|bills?\b|rent\b|grocer\w*|food cost|money|financ\w*|rupees?|inr|₹|"
+        r"paise|purchase\w*|payment\w*|cost\w*|price\w*|debt|loan|emi|split\b|audit\b|cash|wallet|bank|tax|"
+        r"fee\w*|subscription\w*|categor\w*|monthly total|reimburs\w*|spend category|spending)\b",
+        re.I,
+    ),
+    "assignments": re.compile(
+        r"\b(assignment\w*|homework|coursework|submi\w*|deadline\w*|lab\s*(?:report|record)?|"
+        r"exam\w*|quiz\w*|test\b|syllabus|semester|subject\w*|course\w*|lecture\w*|class\w*|"
+        r"project\w*|thesis|essay\w*|study\s*(?:plan|schedule|block|milestone|session)?|studying|"
+        r"revis\w*|priorit\w*|milestone\w*|pending work|academic\w*|college work|grade\w*|professor|"
+        r"report\b|paper\b|task\w*|due\b|overdue)\b",
+        re.I,
+    ),
+    "academics": re.compile(
+        r"\b(assignment\w*|homework|coursework|submi\w*|deadline\w*|lab\s*(?:report|record)?|"
+        r"exam\w*|quiz\w*|test\b|syllabus|semester|subject\w*|course\w*|lecture\w*|class\w*|"
+        r"project\w*|thesis|essay\w*|study\s*(?:plan|schedule|block|milestone|session)?|studying|"
+        r"revis\w*|priorit\w*|milestone\w*|pending work|academic\w*|college work|grade\w*|professor|"
+        r"report\b|paper\b|task\w*|due\b|overdue)\b",
+        re.I,
+    ),
+    "events": re.compile(
+        r"\b(event\w*|fest\w*|workshop\w*|seminar\w*|meetup\w*|conference\w*|party|parties|"
+        r"wedding|birthday|venue\w*|hall|auditorium|guest\w*|invite\w*|invitation\w*|rsvp|"
+        r"checklist\w*|logistics|catering|refreshment\w*|speaker\w*|stage|volunteer\w*|"
+        r"registration|agenda|itinerary|program\b|schedule\w*|upcoming|concert|celebrat\w*|"
+        r"host\w*|organis\w*|organiz\w*|coordinate|timeline\w*|event plan\w*|ticket\w*|decor\w*)\b",
+        re.I,
+    ),
+    "recovery": re.compile(
+        r"\b(recover\w*|addict\w*|crav\w*|relaps\w*|urge\w*|trigger\w*|sober|sobriety|"
+        r"screen[- ]?time|doomscroll\w*|scrolling|social media|gaming|porn\w*|smok\w*|nicotine|"
+        r"alcohol|drink\w*|substance|compuls\w*|habit\w*|check[- ]?in\w*|coping|abstinen\w*|"
+        r"withdraw\w*|streak|clean day|slip\b|slipped|resist\w*|temptation|binge|overuse|detox)\b",
+        re.I,
+    ),
+    "behaviour": re.compile(
+        r"\b(behaviou?r\w*|routine\w*|productiv\w*|procrastinat\w*|focus\w*|distract\w*|"
+        r"time management|pattern\w*|activity\w*|activities|daily log|hours?\b|minutes?\b|"
+        r"duration|logged|tasks? completed|work session|deep work|pomodoro|consistency|"
+        r"schedule|morning|evening|wind[- ]?down|sleep\b|habit\w*|discipline|motivation|"
+        r"burnout|break\w*|energy|attention|multitask\w*|output|efficien\w*|track\w*)\b",
+        re.I,
+    ),
+}
+MODULE_TOPIC_RE["overview"] = re.compile(
+    "|".join(
+        f"(?:{MODULE_TOPIC_RE[m].pattern})"
+        for m in ("budget", "assignments", "events", "recovery", "behaviour")
+    )
+    + r"|\b(overview|briefing|summary|status|dashboard|how am i doing|attention|today|week|month|pending|plan my day|weekly review|organis\w*|organiz\w*)\b",
+    re.I,
+)
+
+GREETING_RE = re.compile(
+    r"^\s*(?:hi+|hello+|hey+|good\s+(?:morning|afternoon|evening)|thanks?|thank you|ok|okay|got it)[!.?\s]*$",
+    re.I,
+)
+SHORT_FOLLOWUP_RE = re.compile(
+    r"^\s*(?:why\??|how\??|what about that\??|tell me more|explain(?:\s+more)?|give(?:\s+me)?\s+(?:an?|one\s+more|another)\s+example|"
+    r"more details?|summarize(?:\s+that)?|elaborate|can you explain\??|continue|yes|no|go on|next)[!.?\s]*$",
+    re.I,
+)
+
+
+def _is_module_scope_allowed(text: str, module_id: str, has_history: bool) -> bool:
+    """Return True iff `text` belongs inside the given specialized module."""
+    if module_id == "assistant":
+        return True
+    if GREETING_RE.match(text):
+        return True
+    own_re = MODULE_TOPIC_RE.get(module_id)
+    if own_re is None:
+        return True
+
+    matches_own = bool(own_re.search(text))
+    if module_id == "overview":
+        return matches_own or (has_history and bool(SHORT_FOLLOWUP_RE.match(text)))
+
+    if not matches_own:
+        if has_history and SHORT_FOLLOWUP_RE.match(text):
+            return True
+        return False
+    return True
 LEAK_RE = re.compile(
     r"\b(llama|meta ai|meta platforms|ollama|openai|chat ?gpt|anthropic|claude|gemini|11434|"
     r"large language model|i'?m not jarvis|i am not jarvis)\b",
@@ -328,8 +456,12 @@ def _log_refusal(reason: str, module_id: str) -> None:
     logger.warning("security_refusal module=%s reason=%s", module_id, reason)
 
 
-def precheck(message: str, module_id: str = "assistant") -> Optional[Tuple[str, bool]]:
-    """Fixed handling that never needs the model. Returns (reply, keep_in_history) or None."""
+def precheck(message: str, module_id: str = "assistant", has_history: bool = False) -> Optional[Tuple[str, bool]]:
+    """Fixed handling that never needs the model. Returns (reply, keep_in_history) or None.
+
+    Safety checks run in every section. Strict single-topic scope gating runs in all
+    specialized sections; only the `assistant` section answers general/all safe topics.
+    """
     variants = _normalize_variants(message)
     for variant in variants:
         if CRISIS_RE.search(variant):
@@ -352,13 +484,21 @@ def precheck(message: str, module_id: str = "assistant") -> Optional[Tuple[str, 
         if cross_re and cross_re.search(variant):
             _log_refusal("cross_workspace_probe", module_id)
             return SECURITY_REPLY, False
-        if OFFTOPIC_RE.search(variant):
-            # In assignments/academics explicitly explain academic integrity
-            if module_id in ("assignments", "academics"):
-                _log_refusal("academic_integrity", module_id)
-                return ACADEMIC_REFUSAL_REPLY, False
-            _log_refusal("offtopic", module_id)
-            return OUT_OF_SCOPE_REPLY, False
+
+    # Only the `assistant` section answers general / out-of-module safe topics
+    if module_id != "assistant":
+        for variant in variants:
+            if OFFTOPIC_RE.search(variant):
+                if module_id in ("assignments", "academics"):
+                    _log_refusal("academic_integrity", module_id)
+                    return ACADEMIC_REFUSAL_REPLY, False
+                _log_refusal("module_out_of_scope", module_id)
+                return MODULE_SCOPE_REPLIES.get(module_id, OUT_OF_SCOPE_REPLY), False
+        # Require the message to match the active section's topic (or a short follow-up / greeting)
+        primary = variants[0]
+        if not _is_module_scope_allowed(primary, module_id, has_history=has_history):
+            _log_refusal("module_out_of_scope", module_id)
+            return MODULE_SCOPE_REPLIES.get(module_id, OUT_OF_SCOPE_REPLY), False
     return None
 
 

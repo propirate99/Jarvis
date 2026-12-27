@@ -36,6 +36,7 @@ jobs:
           uv run python tests/test_auth_and_isolation.py
           uv run python tests/test_isolation.py
           uv run python tests/test_phase2_regressions.py
+          uv run python tests/test_module_topic_scope.py
 
       - name: Run OWASP dynamic scan
         run: uv run python ../tests/security/owasp_scan.py

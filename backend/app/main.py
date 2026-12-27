@@ -1192,7 +1192,8 @@ async def execute_isolated_chat(user_id: str, module_id: str, message: str) -> d
     if not message:
         raise HTTPException(status_code=400, detail="Message cannot be empty.")
 
-    pre = precheck(message, module_id=mod_id)
+    has_history = bool(get_recent_messages(user_id, mod_id, limit=1))
+    pre = precheck(message, module_id=mod_id, has_history=has_history)
     if pre is not None:
         reply, keep = pre
         created_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
@@ -1372,7 +1373,8 @@ async def stream_isolated_chat(user_id: str, module_id: str, message: str):
         yield "data: " + json.dumps({"error": "Message cannot be empty."}) + "\n\n"
         return
 
-    pre = precheck(message, module_id=mod_id)
+    has_history = bool(get_recent_messages(user_id, mod_id, limit=1))
+    pre = precheck(message, module_id=mod_id, has_history=has_history)
     if pre is not None or is_record_query(mod_id, message):
         result = await execute_isolated_chat(user_id, mod_id, message)
         reply = result.get("reply", "")
