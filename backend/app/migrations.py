@@ -206,4 +206,27 @@ def run_migrations(conn: sqlite3.Connection) -> list[str]:
         conn.commit()
         newly_applied.append("001_multiuser_auth")
 
+    if "002_user_id_login" not in applied:
+        if not _table_has_column(conn, "users", "username"):
+            conn.execute("ALTER TABLE users ADD COLUMN username TEXT")
+        # Backfill existing rows cleanly without breaking legacy users
+        conn.execute(
+            """UPDATE users
+               SET username = CASE
+                   WHEN id = ? THEN 'owner'
+                   ELSE LOWER(email)
+               END
+               WHERE username IS NULL OR TRIM(username) = ''""",
+            (LEGACY_USER_ID,),
+        )
+        sql_002 = (MIGRATIONS_DIR / "002_user_id_login.sql").read_text(encoding="utf-8")
+        conn.executescript(sql_002)
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute(
+            "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+            ("002_user_id_login", _utc_now()),
+        )
+        conn.commit()
+        newly_applied.append("002_user_id_login")
+
     return newly_applied

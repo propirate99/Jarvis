@@ -202,12 +202,12 @@ async function main() {
     const firstFocusedTag = await page.evaluate(() => document.activeElement?.tagName);
     assert("login_desktop:keyboard_tab_focuses_element", ["A", "INPUT", "BUTTON"].includes(firstFocusedTag || ""), firstFocusedTag);
 
-    // 2. Navigate to signup, validate & register Alice
+    // 2. Navigate to signup, validate & register Alice (ID + password)
     await page.click('a[href="/signup"]');
     await page.waitForURL("**/signup");
     await runA11yChecks(page, "signup_desktop");
+    await page.fill("#signup-id", "alice_e2e");
     await page.fill("#signup-name", "Alice E2E");
-    await page.fill("#signup-email", "alice-e2e@example.com");
     await page.fill("#signup-password", "AliceStrong!2026");
     await page.click('button[type="submit"]');
     await page.waitForURL(`${FRONTEND_URL}/`, { timeout: 10000 });
@@ -243,8 +243,8 @@ async function main() {
 
     // 6. Multi-user E2E isolation: Sign up Bob and verify Alice's chat is NOT visible
     await page.goto(`${FRONTEND_URL}/signup`, { waitUntil: "networkidle" });
+    await page.fill("#signup-id", "bob_e2e");
     await page.fill("#signup-name", "Bob E2E");
-    await page.fill("#signup-email", "bob-e2e@example.com");
     await page.fill("#signup-password", "BobStrong!2026");
     await page.click('button[type="submit"]');
     await page.waitForURL(`${FRONTEND_URL}/`, { timeout: 10000 });
@@ -267,7 +267,7 @@ async function main() {
     await runA11yChecks(mPage, "login_mobile");
     await mPage.screenshot({ path: path.join(SHOTS_DIR, "login-mobile.png"), fullPage: true });
 
-    await mPage.fill("#login-email", "alice-e2e@example.com");
+    await mPage.fill("#login-id", "alice_e2e");
     await mPage.fill("#login-password", "AliceStrong!2026");
     await mPage.click('button[type="submit"]');
     await mPage.waitForURL(`${FRONTEND_URL}/`, { timeout: 10000 });

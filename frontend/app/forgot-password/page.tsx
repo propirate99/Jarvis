@@ -6,7 +6,7 @@ import { AuthShell } from "../components/AuthShell";
 import { forgotPasswordRequest, forgotSchema } from "../lib/auth";
 
 export default function ForgotPasswordPage() {
-  const [email, setEmail] = useState("");
+  const [userId, setUserId] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -15,18 +15,18 @@ export default function ForgotPasswordPage() {
     event.preventDefault();
     setError("");
     setMessage("");
-    const parsed = forgotSchema.safeParse({ email });
+    const parsed = forgotSchema.safeParse({ user_id: userId });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? "Enter a valid email address.");
+      setError(parsed.error.issues[0]?.message ?? "Enter your User ID.");
       return;
     }
 
     setSubmitting(true);
     try {
-      const msg = await forgotPasswordRequest(parsed.data.email);
+      const msg = await forgotPasswordRequest(parsed.data.user_id);
       setMessage(msg);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not send reset link.");
+      setError(caught instanceof Error ? caught.message : "Could not prepare reset link.");
     } finally {
       setSubmitting(false);
     }
@@ -35,7 +35,7 @@ export default function ForgotPasswordPage() {
   return (
     <AuthShell
       title="Reset password."
-      subtitle="Enter your account email and we will prepare a single-use reset link."
+      subtitle="Enter your User ID to prepare a single-use password reset link."
       footer={<Link href="/login" className="auth-link strong">Back to sign in</Link>}
     >
       <form className="auth-form" onSubmit={(e) => void handleSubmit(e)} noValidate>
@@ -43,23 +43,25 @@ export default function ForgotPasswordPage() {
         {message && <div className="auth-success" role="status">{message}</div>}
 
         <div className="auth-field">
-          <label htmlFor="forgot-email">Email</label>
+          <label htmlFor="forgot-id">User ID</label>
           <input
-            id="forgot-email"
-            name="email"
-            type="email"
-            autoComplete="email"
-            inputMode="email"
-            placeholder="you@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            id="forgot-id"
+            name="user_id"
+            type="text"
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder="Enter your ID"
+            value={userId}
+            onChange={(e) => setUserId(e.target.value)}
             required
             disabled={submitting}
           />
         </div>
 
         <button type="submit" className="primary auth-submit" disabled={submitting}>
-          {submitting ? "Sending…" : "Send reset link"}
+          {submitting ? "Preparing…" : "Prepare reset link"}
         </button>
       </form>
     </AuthShell>

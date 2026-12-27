@@ -10,8 +10,8 @@ import { signupSchema, useAuth } from "../lib/auth";
 export default function SignupPage() {
   const router = useRouter();
   const { user, loading, signup } = useAuth();
+  const [userId, setUserId] = useState("");
   const [displayName, setDisplayName] = useState("");
-  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
@@ -26,7 +26,11 @@ export default function SignupPage() {
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    const parsed = signupSchema.safeParse({ display_name: displayName, email, password });
+    const parsed = signupSchema.safeParse({
+      user_id: userId,
+      password,
+      display_name: displayName || undefined,
+    });
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? "Check your details and try again.");
       return;
@@ -34,7 +38,7 @@ export default function SignupPage() {
 
     setSubmitting(true);
     try {
-      await signup(parsed.data.display_name, parsed.data.email, parsed.data.password);
+      await signup(parsed.data.user_id, parsed.data.password, parsed.data.display_name);
       router.replace("/");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Account creation failed.");
@@ -45,7 +49,7 @@ export default function SignupPage() {
 
   if (loading || user) {
     return (
-      <AuthShell title="Create account" subtitle="Checking your session…">
+      <AuthShell title="Create account." subtitle="Checking your session…">
         <div className="auth-status" role="status">Loading workspace…</div>
       </AuthShell>
     );
@@ -60,7 +64,7 @@ export default function SignupPage() {
   return (
     <AuthShell
       title="Make room for your day."
-      subtitle="Create a private account with isolated workspace memory."
+      subtitle="Pick a unique ID and password to create your private workspace."
       footer={
         <span>
           Already have an account? <Link href="/login" className="auth-link strong">Sign in</Link>
@@ -71,33 +75,35 @@ export default function SignupPage() {
         {error && <div className="auth-error" role="alert">{error}</div>}
 
         <div className="auth-field">
-          <label htmlFor="signup-name">Name</label>
+          <label htmlFor="signup-id">User ID</label>
           <input
-            id="signup-name"
-            name="display_name"
+            id="signup-id"
+            name="user_id"
             type="text"
-            autoComplete="name"
-            placeholder="Your name"
-            maxLength={80}
-            value={displayName}
-            onChange={(e) => setDisplayName(e.target.value)}
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder="e.g. punith or alice_01"
+            maxLength={64}
+            value={userId}
+            onChange={(e) => setUserId(e.target.value)}
             required
             disabled={submitting}
           />
         </div>
 
         <div className="auth-field">
-          <label htmlFor="signup-email">Email</label>
+          <label htmlFor="signup-name">Display name (optional)</label>
           <input
-            id="signup-email"
-            name="email"
-            type="email"
-            autoComplete="email"
-            inputMode="email"
-            placeholder="you@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
+            id="signup-name"
+            name="display_name"
+            type="text"
+            autoComplete="name"
+            placeholder="How JARVIS should greet you"
+            maxLength={80}
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
             disabled={submitting}
           />
         </div>

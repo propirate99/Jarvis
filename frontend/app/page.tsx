@@ -90,13 +90,12 @@ function ModulePage({
 
 export default function Home() {
   const router = useRouter();
-  const { user, loading: authLoading, logout, resendVerification } = useAuth();
+  const { user, loading: authLoading, logout } = useAuth();
   const [activeId, setActiveId] = useState<ModuleId>("overview");
   const [visited, setVisited] = useState<ModuleId[]>(["overview"]);
   const [backendStatus, setBackendStatus] = useState<"checking" | "online" | "offline">("checking");
   const [currentDate, setCurrentDate] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
-  const [verifyNotice, setVerifyNotice] = useState("");
   const menuRef = useRef<HTMLDivElement>(null);
 
   const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
@@ -200,7 +199,7 @@ export default function Home() {
     );
   }
 
-  const userInitial = (user.display_name || user.email || "U").trim().charAt(0).toUpperCase();
+  const userInitial = (user.display_name || user.username || "U").trim().charAt(0).toUpperCase();
   const activeIndex = Math.max(0, MODULES.findIndex((module) => module.id === activeId));
   const statusText = backendStatus === "online" ? "Service online" : backendStatus === "checking" ? "Connecting" : "Offline";
 
@@ -272,26 +271,8 @@ export default function Home() {
                 <div className="account-menu" role="menu" aria-label="Account options">
                   <div className="account-meta">
                     <strong>{user.display_name}</strong>
-                    <span>{user.email}</span>
-                    <small className={user.email_verified ? "verified" : "unverified"}>
-                      {user.email_verified ? "Email verified" : "Email not verified"}
-                    </small>
+                    <span>ID: {user.username}</span>
                   </div>
-                  {!user.email_verified && (
-                    <button
-                      type="button"
-                      className="account-item"
-                      role="menuitem"
-                      onClick={() => {
-                        void resendVerification()
-                          .then(() => setVerifyNotice("Verification email prepared."))
-                          .catch(() => setVerifyNotice("Could not prepare verification email."));
-                      }}
-                    >
-                      Resend verification email
-                    </button>
-                  )}
-                  {verifyNotice && <p className="account-note" role="status">{verifyNotice}</p>}
                   <button
                     type="button"
                     className="account-item danger"

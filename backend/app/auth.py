@@ -33,6 +33,7 @@ MAX_FAILED_LOGINS = 5
 LOCKOUT_MINUTES = 15
 
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,253}\.[A-Za-z]{2,}$")
+USER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._@\-]{2,63}$")
 COMMON_WEAK_PASSWORDS = {
     "password", "password1!", "password123", "qwerty123!", "admin123!",
     "letmein123!", "welcome123!", "1234567890", "jarvis123!", "changeme123!",
@@ -46,6 +47,7 @@ _DUMMY_HASH = _ph.hash("dummy-timing-shield-never-used-A1!")
 @dataclass(frozen=True)
 class AuthUser:
     id: str
+    username: str
     email: str
     display_name: str
     email_verified: bool
@@ -98,6 +100,20 @@ def dummy_verify(password: str) -> None:
         _ph.verify(_DUMMY_HASH, password)
     except (VerifyMismatchError, VerificationError, InvalidHashError):
         pass
+
+
+def validate_user_id(value: str) -> str:
+    cleaned = value.strip().lower()
+    if not cleaned or len(cleaned) < 3 or len(cleaned) > 64:
+        raise HTTPException(status_code=422, detail="User ID must be 3 to 64 characters long.")
+    if cleaned.endswith("@id.jarvis.local"):
+        raise HTTPException(status_code=422, detail="Choose a different User ID.")
+    if not USER_ID_RE.fullmatch(cleaned):
+        raise HTTPException(
+            status_code=422,
+            detail="User ID must start with a letter or number and use only letters, numbers, '.', '_', '-', or '@'.",
+        )
+    return cleaned
 
 
 def validate_email(email: str) -> str:
@@ -234,7 +250,7 @@ def lookup_session(
     digest = hash_token(raw_token)
     row = conn.execute(
         """SELECT s.id AS session_id, s.csrf_token, s.expires_at, s.revoked_at,
-                  u.id AS user_id, u.email, u.display_name, u.email_verified, u.role
+                  u.id AS user_id, u.username, u.email, u.display_name, u.email_verified, u.role
            FROM sessions s
            JOIN users u ON u.id = s.user_id
            WHERE s.token_hash = ?""",
@@ -250,6 +266,7 @@ def lookup_session(
     )
     return AuthUser(
         id=row["user_id"],
+        username=row["username"] or row["email"],
         email=row["email"],
         display_name=row["display_name"],
         email_verified=bool(row["email_verified"]),
@@ -370,6 +387,7 @@ def send_auth_email(
 def public_user_dict(user: AuthUser) -> dict:
     return {
         "id": user.id,
+        "username": user.username,
         "email": user.email,
         "display_name": user.display_name,
         "email_verified": user.email_verified,
@@ -380,6 +398,7 @@ def public_user_dict(user: AuthUser) -> dict:
 def user_row_to_public(row: sqlite3.Row) -> dict:
     return {
         "id": row["id"],
+        "username": row["username"] or row["email"],
         "email": row["email"],
         "display_name": row["display_name"],
         "email_verified": bool(row["email_verified"]),

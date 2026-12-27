@@ -6,14 +6,22 @@ import { clearCsrfToken, getApiBase, getCsrfToken, setCsrfToken } from "./jarvis
 
 export type AuthUser = {
   id: string;
+  username: string;
   email: string;
   display_name: string;
   email_verified: boolean;
   role: "user" | "admin";
 };
 
+export const userIdSchema = z
+  .string()
+  .trim()
+  .min(3, "User ID must be at least 3 characters.")
+  .max(64, "User ID must be at most 64 characters.")
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._@\-]{2,63}$/, "Use letters, numbers, '.', '_', '-', or '@'.");
+
 export const loginSchema = z.object({
-  email: z.string().trim().email("Enter a valid email address."),
+  user_id: userIdSchema,
   password: z.string().min(1, "Enter your password.").max(128),
 });
 
@@ -27,13 +35,13 @@ export const passwordSchema = z
   .refine((v) => /[^A-Za-z0-9\s]/.test(v), "Include a symbol.");
 
 export const signupSchema = z.object({
-  display_name: z.string().trim().min(1, "Enter your name.").max(80, "Name is too long."),
-  email: z.string().trim().email("Enter a valid email address."),
+  user_id: userIdSchema,
+  display_name: z.string().trim().max(80, "Name is too long.").optional(),
   password: passwordSchema,
 });
 
 export const forgotSchema = z.object({
-  email: z.string().trim().email("Enter a valid email address."),
+  user_id: userIdSchema,
 });
 
 export const resetSchema = z.object({
@@ -45,8 +53,8 @@ type AuthContextValue = {
   user: AuthUser | null;
   loading: boolean;
   refreshUser: () => Promise<AuthUser | null>;
-  login: (email: string, password: string) => Promise<AuthUser>;
-  signup: (displayName: string, email: string, password: string) => Promise<{ user: AuthUser; emailVerificationSent: boolean }>;
+  login: (userId: string, password: string) => Promise<AuthUser>;
+  signup: (userId: string, password: string, displayName?: string) => Promise<{ user: AuthUser }>;
   logout: () => Promise<void>;
   resendVerification: () => Promise<string>;
 };
@@ -92,12 +100,12 @@ async function authRequest<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
-export async function forgotPasswordRequest(email: string): Promise<string> {
+export async function forgotPasswordRequest(userId: string): Promise<string> {
   const res = await authRequest<{ message?: string }>("/auth/forgot-password", {
     method: "POST",
-    body: JSON.stringify({ email }),
+    body: JSON.stringify({ user_id: userId }),
   });
-  return res.message ?? "If an account exists for that email, a password reset link has been sent.";
+  return res.message ?? "If an account exists for that ID, a password reset link has been prepared.";
 }
 
 export async function resetPasswordRequest(token: string, newPassword: string): Promise<void> {
@@ -160,24 +168,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (userId: string, password: string) => {
     const data = await authRequest<{ user: AuthUser; csrf_token?: string }>("/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ user_id: userId, password }),
     });
     if (data.csrf_token) setCsrfToken(data.csrf_token);
     setUser(data.user);
     return data.user;
   }, []);
 
-  const signup = useCallback(async (displayName: string, email: string, password: string) => {
-    const data = await authRequest<{ user: AuthUser; csrf_token?: string; email_verification_sent?: boolean }>("/auth/signup", {
+  const signup = useCallback(async (userId: string, password: string, displayName?: string) => {
+    const data = await authRequest<{ user: AuthUser; csrf_token?: string }>("/auth/signup", {
       method: "POST",
-      body: JSON.stringify({ display_name: displayName, email, password }),
+      body: JSON.stringify({ user_id: userId, password, display_name: displayName?.trim() || undefined }),
     });
     if (data.csrf_token) setCsrfToken(data.csrf_token);
     setUser(data.user);
-    return { user: data.user, emailVerificationSent: Boolean(data.email_verification_sent) };
+    return { user: data.user };
   }, []);
 
   const logout = useCallback(async () => {

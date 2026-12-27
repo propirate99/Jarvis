@@ -42,6 +42,7 @@ from app.auth import (
     utc_now,
     validate_email,
     validate_password_policy,
+    validate_user_id,
     verify_csrf,
     verify_password,
 )
@@ -70,6 +71,14 @@ HISTORY_TURN_LIMIT = 8
 STREAM_LOOKAHEAD_CHARS = int(os.environ.get("JARVIS_STREAM_LOOKAHEAD_CHARS", "64"))
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if os.environ.get("JARVIS_SKIP_DOTENV", "").strip() != "1":
+    _dotenv_path = PROJECT_ROOT / "backend" / ".env"
+    if _dotenv_path.exists():
+        try:
+            from dotenv import load_dotenv
+            load_dotenv(_dotenv_path, override=False)
+        except ImportError:
+            pass
 DATA_DIR = PROJECT_ROOT / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 _env_db_path = os.environ.get("JARVIS_DB_PATH", "").strip()
@@ -455,18 +464,21 @@ def validate_month(month: str | None) -> str:
 # ============================================================
 
 class SignupRequest(BaseModel):
-    email: str = Field(min_length=3, max_length=254)
+    user_id: str | None = Field(default=None, min_length=1, max_length=254)
+    email: str | None = Field(default=None, min_length=1, max_length=254)
     password: str = Field(min_length=1, max_length=128)
-    display_name: str = Field(min_length=1, max_length=80)
+    display_name: str | None = Field(default=None, max_length=80)
 
 
 class LoginRequest(BaseModel):
-    email: str = Field(min_length=3, max_length=254)
+    user_id: str | None = Field(default=None, min_length=1, max_length=254)
+    email: str | None = Field(default=None, min_length=1, max_length=254)
     password: str = Field(min_length=1, max_length=128)
 
 
 class ForgotPasswordRequest(BaseModel):
-    email: str = Field(min_length=3, max_length=254)
+    user_id: str | None = Field(default=None, min_length=1, max_length=254)
+    email: str | None = Field(default=None, min_length=1, max_length=254)
 
 
 class ResetPasswordRequest(BaseModel):
@@ -537,27 +549,39 @@ class PreferenceUpdate(BaseModel):
 
 @app.post("/auth/signup", status_code=201)
 def signup(payload: SignupRequest, request: Request, response: Response):
-    email = validate_email(payload.email)
+    raw_identifier = (payload.user_id or payload.email or "").strip()
+    if not raw_identifier:
+        raise HTTPException(status_code=422, detail="Enter a User ID.")
+    if payload.user_id is None and payload.email is not None:
+        # Backward compatibility for API clients sending `email`
+        username = validate_email(payload.email)
+        stored_email = username
+    else:
+        username = validate_user_id(raw_identifier)
+        stored_email = username if "@" in username else f"{username}@id.jarvis.local"
+
     validate_password_policy(payload.password)
-    display_name = sanitize_user_text(payload.display_name, max_len=80)
-    if not display_name:
-        raise HTTPException(status_code=422, detail="Display name cannot be blank.")
+    raw_name = payload.display_name if payload.display_name and payload.display_name.strip() else username
+    display_name = sanitize_user_text(raw_name, max_len=80) or username
 
     connection = db()
     try:
-        existing = connection.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+        existing = connection.execute(
+            "SELECT id FROM users WHERE username = ? OR email = ?",
+            (username, stored_email),
+        ).fetchone()
         if existing:
-            log_audit(connection, "auth.signup", "denied", resource_type="user", meta={"reason": "email_exists"})
+            log_audit(connection, "auth.signup", "denied", resource_type="user", meta={"reason": "id_exists"})
             connection.commit()
-            raise HTTPException(status_code=409, detail="An account with this email already exists.")
+            raise HTTPException(status_code=409, detail="An account with this ID already exists.")
 
         user_id = secrets.token_urlsafe(12)
         now = fmt_dt(utc_now())
         pw_hash = hash_password(payload.password)
         connection.execute(
-            """INSERT INTO users(id, email, password_hash, display_name, email_verified, role, created_at, updated_at)
-               VALUES (?, ?, ?, ?, 0, 'user', ?, ?)""",
-            (user_id, email, pw_hash, display_name, now, now),
+            """INSERT INTO users(id, username, email, password_hash, display_name, email_verified, role, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, 0, 'user', ?, ?)""",
+            (user_id, username, stored_email, pw_hash, display_name, now, now),
         )
         seed_user_threads(connection, user_id)
         connection.execute(
@@ -565,7 +589,11 @@ def signup(payload: SignupRequest, request: Request, response: Response):
             (user_id, display_name, now),
         )
 
-        verify_token = create_one_time_token(connection, user_id, "verify_email")
+        email_sent = False
+        if "@" in username and not username.endswith("@id.jarvis.local"):
+            verify_token = create_one_time_token(connection, user_id, "verify_email")
+            email_sent = send_auth_email(stored_email, "verify_email", verify_token, _db_data_dir())
+
         _sid, raw_session, csrf_token = create_session(
             connection,
             user_id,
@@ -576,7 +604,6 @@ def signup(payload: SignupRequest, request: Request, response: Response):
         connection.commit()
 
         user_row = connection.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-        email_sent = send_auth_email(email, "verify_email", verify_token, _db_data_dir())
         set_auth_cookies(response, request, raw_session, csrf_token)
         return {
             "user": user_row_to_public(user_row),
@@ -589,15 +616,20 @@ def signup(payload: SignupRequest, request: Request, response: Response):
 
 @app.post("/auth/login")
 def login(payload: LoginRequest, request: Request, response: Response):
-    email = validate_email(payload.email)
+    raw_identifier = (payload.user_id or payload.email or "").strip().lower()
+    if not raw_identifier or len(raw_identifier) > 254:
+        raise HTTPException(status_code=422, detail="Enter your User ID.")
     connection = db()
     try:
-        row = connection.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+        row = connection.execute(
+            "SELECT * FROM users WHERE username = ? OR email = ?",
+            (raw_identifier, raw_identifier),
+        ).fetchone()
         if row is None:
             dummy_verify(payload.password)
             log_audit(connection, "auth.login", "denied", meta={"reason": "invalid_credentials"})
             connection.commit()
-            raise HTTPException(status_code=401, detail="Invalid email or password.")
+            raise HTTPException(status_code=401, detail="Invalid ID or password.")
 
         now = utc_now()
         if row["locked_until"]:
@@ -621,7 +653,7 @@ def login(payload: LoginRequest, request: Request, response: Response):
             connection.commit()
             if locked_until_str:
                 raise HTTPException(status_code=423, detail="Account temporarily locked due to repeated failed attempts. Try again later.")
-            raise HTTPException(status_code=401, detail="Invalid email or password.")
+            raise HTTPException(status_code=401, detail="Invalid ID or password.")
 
         connection.execute(
             "UPDATE users SET failed_login_count = 0, locked_until = NULL, updated_at = ? WHERE id = ?",
@@ -732,22 +764,28 @@ def resend_verification(user: AuthUser = Depends(require_user)):
 
 @app.post("/auth/forgot-password")
 def forgot_password(payload: ForgotPasswordRequest):
-    email = validate_email(payload.email)
+    raw_identifier = (payload.user_id or payload.email or "").strip().lower()
+    if not raw_identifier or len(raw_identifier) > 254:
+        raise HTTPException(status_code=422, detail="Enter your User ID.")
     connection = db()
     try:
-        row = connection.execute("SELECT id, email FROM users WHERE email = ?", (email,)).fetchone()
+        row = connection.execute(
+            "SELECT id, email FROM users WHERE username = ? OR email = ?",
+            (raw_identifier, raw_identifier),
+        ).fetchone()
         if row:
             raw = create_one_time_token(connection, row["id"], "reset_password")
             log_audit(connection, "auth.forgot_password", "success", user_id=row["id"])
             connection.commit()
-            send_auth_email(row["email"], "reset_password", raw, _db_data_dir())
+            if not str(row["email"]).endswith("@id.jarvis.local"):
+                send_auth_email(row["email"], "reset_password", raw, _db_data_dir())
         else:
             log_audit(connection, "auth.forgot_password", "success", meta={"matched": False})
             connection.commit()
     finally:
         connection.close()
-    # Always return generic message to prevent email enumeration
-    return {"status": "ok", "message": "If an account exists for that email, a password reset link has been sent."}
+    # Always return generic message to prevent ID enumeration
+    return {"status": "ok", "message": "If an account exists for that ID, a password reset link has been prepared."}
 
 
 @app.post("/auth/reset-password")

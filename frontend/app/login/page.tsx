@@ -10,7 +10,7 @@ import { loginSchema, useAuth } from "../lib/auth";
 export default function LoginPage() {
   const router = useRouter();
   const { user, loading, login } = useAuth();
-  const [email, setEmail] = useState("");
+  const [userId, setUserId] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
@@ -25,15 +25,15 @@ export default function LoginPage() {
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    const parsed = loginSchema.safeParse({ email, password });
+    const parsed = loginSchema.safeParse({ user_id: userId, password });
     if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? "Check your details and try again.");
+      setError(parsed.error.issues[0]?.message ?? "Check your ID and password.");
       return;
     }
 
     setSubmitting(true);
     try {
-      await login(parsed.data.email, parsed.data.password);
+      await login(parsed.data.user_id, parsed.data.password);
       router.replace("/");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Sign in failed.");
@@ -44,7 +44,7 @@ export default function LoginPage() {
 
   if (loading || user) {
     return (
-      <AuthShell title="Welcome back" subtitle="Checking your session…">
+      <AuthShell title="Welcome back." subtitle="Checking your session…">
         <div className="auth-status" role="status">Loading workspace…</div>
       </AuthShell>
     );
@@ -53,7 +53,7 @@ export default function LoginPage() {
   return (
     <AuthShell
       title="Welcome back."
-      subtitle="Sign in to open your private JARVIS workspace."
+      subtitle="Sign in with your ID and password."
       footer={
         <>
           <Link href="/forgot-password" className="auth-link">Forgot password?</Link>
@@ -68,16 +68,18 @@ export default function LoginPage() {
         {error && <div className="auth-error" role="alert">{error}</div>}
 
         <div className="auth-field">
-          <label htmlFor="login-email">Email</label>
+          <label htmlFor="login-id">User ID</label>
           <input
-            id="login-email"
-            name="email"
-            type="email"
-            autoComplete="email"
-            inputMode="email"
-            placeholder="you@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            id="login-id"
+            name="user_id"
+            type="text"
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder="Enter your ID"
+            value={userId}
+            onChange={(e) => setUserId(e.target.value)}
             required
             disabled={submitting}
           />
