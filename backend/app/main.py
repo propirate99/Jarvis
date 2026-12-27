@@ -26,10 +26,10 @@ from app.jarvis_core import (
 )
 
 # ============================================================
-# JARVIS 1B — local-first isolated multi-module assistant backend
+# JARVIS — local-first isolated multi-module assistant backend
 # ============================================================
 
-APP_NAME = "JARVIS 1B"
+APP_NAME = "JARVIS"
 MODEL = "llama3.2:1b"
 OLLAMA_CHAT_URL = "http://127.0.0.1:11434/api/chat"
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -669,7 +669,6 @@ def health():
     return {
         "status": "healthy",
         "assistant": APP_NAME,
-        "ai_model": MODEL,
         "database": "connected",
         "modules": sorted(ALLOWED_MODULES),
         "isolation": "enforced",
@@ -855,7 +854,7 @@ async def execute_isolated_chat(module_id: str, message: str) -> dict:
             }
 
         elif mod_id == "assistant":
-            reply = "I am JARVIS 1B, your private personal assistant. This is your general conversation tab with its own isolated memory."
+            reply = "I am JARVIS, your private personal assistant, specially configured by PUNITH J for budgeting, assignments, events, recovery, and productivity. This is your general conversation tab with its own isolated memory."
             msg_id, created_at = save_chat_turn(mod_id, message, reply)
             return {
                 "id": msg_id,
@@ -899,7 +898,7 @@ async def execute_isolated_chat(module_id: str, message: str) -> dict:
     except httpx.TimeoutException:
         raise HTTPException(status_code=504, detail=f"Local AI timed out for module '{mod_id}'. Please retry.")
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=503, detail=f"Local Ollama service offline or unreachable ({exc}). Ensure Ollama is running.")
+        raise HTTPException(status_code=503, detail="The local AI service is offline or unreachable.")
 
     created_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     msg_id = 0
@@ -926,7 +925,7 @@ async def stream_isolated_chat(module_id: str, message: str):
     Async generator that yields Server-Sent Events (SSE) for a chat turn.
 
     Protocol:
-      data: {"delta": "<token>"}     — partial token from Ollama
+      data: {"delta": "<token>"}     — partial token from the local AI
       data: {"done": true, "id": N, "created_at": "<iso>"}  — final metadata
       data: [DONE]                   — sentinel (matches OpenAI convention)
     """
@@ -950,7 +949,7 @@ async def stream_isolated_chat(module_id: str, message: str):
         yield "data: [DONE]\n\n"
         return
 
-    # --- Ollama streaming path ---
+    # --- local AI streaming path ---
     records_slice = fetch_module_records_slice(mod_id)
     records_block = format_module_records(mod_id, records_slice)
     module_history = get_recent_messages(mod_id, limit=12)
@@ -997,7 +996,7 @@ async def stream_isolated_chat(module_id: str, message: str):
         yield "data: [DONE]\n\n"
         return
     except httpx.HTTPError as exc:
-        yield "data: " + json.dumps({"error": f"Ollama unreachable: {exc}. Ensure Ollama is running."}) + "\n\n"
+        yield "data: " + json.dumps({"error": "The local AI service is offline or unreachable."}) + "\n\n"
         yield "data: [DONE]\n\n"
         return
 

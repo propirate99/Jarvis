@@ -15,8 +15,9 @@ const instrumentSerif = Instrument_Serif({
 });
 
 export const metadata: Metadata = {
-  title: "JARVIS 1B",
-  description: "A local-first personal assistant for budgeting, assignments, events, recovery, and routines.",
+  title: "JARVIS",
+  description: "A personal assistant specially configured and trained by PUNITH J for budgeting, assignments, events, recovery, and routines.",
+  authors: [{ name: "PUNITH J" }],
   icons: {
     icon: "/app-logo.png",
     shortcut: "/app-logo.png",

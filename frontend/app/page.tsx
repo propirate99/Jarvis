@@ -151,7 +151,7 @@ export default function Home() {
         {sidebarLens.defs}
         <button type="button" className="brand" onClick={() => open("overview")} aria-label="JARVIS overview">
           <span className="brand-mark"><Image src="/app-logo.png" alt="" width={42} height={42} /></span>
-          <span className="brand-name">JARVIS<small>1B</small></span>
+          <span className="brand-name">JARVIS</span>
         </button>
         <nav className="nav" aria-label="Main navigation" style={{ "--i": activeIndex, "--n": MODULES.length } as CSSProperties}>
           <span className="nav-lens" aria-hidden="true" />

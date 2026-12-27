@@ -1,6 +1,6 @@
-# JARVIS 1B Architecture
+# JARVIS Architecture
 
-JARVIS 1B is a local-first personal assistant composed of a Next.js frontend, a FastAPI backend, SQLite persistence, and a local Ollama model.
+JARVIS is a purpose-built, local-first personal assistant composed of a Next.js frontend, a FastAPI backend, SQLite persistence, and a local AI runtime. It is specially configured and trained by PUNITH J for budgeting, assignments, events, recovery, and productivity.
 
 ## System Overview
 
@@ -18,11 +18,10 @@ FastAPI backend
   |                         +--> SQLite (backend/data/jarvis.db)
   |
   v
-Ollama (127.0.0.1:11434)
-  llama3.2:1b
+Local AI runtime
 ```
 
-GitHub Pages may serve the static frontend, but it does not run the FastAPI or Ollama services. A remote or LAN backend must be configured separately.
+GitHub Pages may serve the static frontend, but it does not run the FastAPI or local AI services. A remote or LAN backend must be configured separately.
 
 ## Workspaces
 
@@ -98,7 +97,7 @@ Chat memory is keyed by module ID. A reset deletes only the selected workspace's
 
 ## AI Execution
 
-Each chat request passes the following to the isolated Ollama prompt:
+Each chat request passes the following to the isolated local AI prompt:
 
 1. The workspace system prompt
 2. Records from the active workspace
@@ -107,7 +106,7 @@ Each chat request passes the following to the isolated Ollama prompt:
 
 The backend never includes conversation turns or domain records from another workspace. It also applies prechecks for identity questions, out-of-scope requests, and crisis language.
 
-The Ollama request is sent to `http://127.0.0.1:11434/api/chat` using `llama3.2:1b`.
+The backend sends chat requests to its configured local AI runtime.
 
 ## Safety Boundaries
 

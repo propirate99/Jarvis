@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# start-mobile.sh — JARVIS 1B  Mobile Mode
+# start-mobile.sh — JARVIS Mobile Mode
 #
 # Starts FastAPI + Next.js bound to 0.0.0.0, so any device on the same
 # Wi-Fi network can access the full JARVIS UI with real-time streaming.
@@ -84,7 +84,7 @@ trap cleanup INT TERM EXIT
 # ── Start banner ──────────────────────────────────────────────────────────────
 echo ""
 echo "╔══════════════════════════════════════════════════════╗"
-echo "║           JARVIS 1B  —  MOBILE MODE                 ║"
+echo "║              JARVIS  —  MOBILE MODE                 ║"
 echo "╠══════════════════════════════════════════════════════╣"
 printf "║  Mac Wi-Fi IP   : %-34s ║\n" "$WIFI_IP"
 printf "║  Mobile Browser : %-34s ║\n" "$WEB_ORIGIN"

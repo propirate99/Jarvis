@@ -1,8 +1,8 @@
-# JARVIS 1B
+# JARVIS
 
-JARVIS 1B is a local-first personal assistant with a Next.js interface and a FastAPI backend. It organizes conversations and records into isolated workspaces for overview, general assistance, budgeting, assignments, events, recovery, and behaviour.
+JARVIS is a local-first personal assistant, specially configured and trained by PUNITH J for budgeting, assignments, events, recovery, and productivity. It uses a Next.js interface and FastAPI backend with isolated workspaces for overview, general assistance, budgeting, assignments, events, recovery, and behaviour.
 
-The default AI runtime is a local [Ollama](https://ollama.com/) instance running `llama3.2:1b`. No chat or domain data leaves the machine unless you explicitly configure a remote backend or tunnel.
+No chat or domain data leaves the machine unless you explicitly configure a remote backend or tunnel.
 
 ## Features
 
@@ -31,7 +31,7 @@ The default AI runtime is a local [Ollama](https://ollama.com/) instance running
 
 - **Frontend:** Next.js 16, React 19, TypeScript
 - **Backend:** FastAPI, Python 3.13+, Pydantic
-- **AI:** Ollama, `llama3.2:1b`
+- **AI:** Purpose-built JARVIS assistant
 - **Storage:** SQLite
 - **Deployment:** GitHub Pages, Cloudflare Quick Tunnels
 
@@ -41,18 +41,13 @@ The default AI runtime is a local [Ollama](https://ollama.com/) instance running
 - Node.js 20 or newer
 - npm
 - [uv](https://docs.astral.sh/uv/) for the Python environment
-- [Ollama](https://ollama.com/) running on the local machine
+- A running local AI runtime
 
 ## Quick Start
 
-### 1. Start Ollama
+### 1. Start the local AI runtime
 
-```bash
-ollama pull llama3.2:1b
-ollama serve
-```
-
-Keep Ollama running while using JARVIS.
+Start and configure the local AI runtime used by the backend, keeping the provider and model details private.
 
 ### 2. Start the backend
 
@@ -88,7 +83,7 @@ Copy `.env.example` to `.env` or export the variables in your shell. This projec
 | `JARVIS_WEB_ORIGIN` | Backend | — | Additional allowed web origin |
 | `GITHUB_PAGES` | Frontend | `false` | Enables static GitHub Pages export |
 
-The backend connects to Ollama at `http://127.0.0.1:11434/api/chat`. Database data is stored in `backend/data/jarvis.db`.
+Database data is stored in `backend/data/jarvis.db`. Do not commit local databases or exported records.
 
 ## Project Structure
 
@@ -143,7 +138,7 @@ To expose the local backend through a Cloudflare Quick Tunnel:
 
 The GitHub Actions workflow builds and deploys the static frontend to GitHub Pages on pushes to `main`. Configure `NEXT_PUBLIC_API_URL` or `NEXT_PUBLIC_JARVIS_API_URL` as a repository variable or secret when the hosted UI must call a remotely accessible FastAPI backend.
 
-GitHub Pages hosts static frontend assets only. It does not run Ollama or the FastAPI backend.
+GitHub Pages hosts static frontend assets only. It does not run the local AI or FastAPI backend.
 
 ## Safety and Privacy
 

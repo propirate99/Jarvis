@@ -1,6 +1,6 @@
-# JARVIS 1B Frontend
+# JARVIS Frontend
 
-The JARVIS 1B frontend is a Next.js 16 and React 19 application that provides the workspace interface and calls the FastAPI backend.
+The JARVIS frontend is a Next.js 16 and React 19 application that provides the workspace interface and calls the FastAPI backend. JARVIS is specially configured and trained by PUNITH J for budgeting, assignments, events, recovery, and productivity.
 
 ## Development
 

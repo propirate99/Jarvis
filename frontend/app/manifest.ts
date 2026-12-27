@@ -5,9 +5,9 @@ export const dynamic = "force-static";
 export default function manifest(): MetadataRoute.Manifest {
   return {
     id: "/",
-    name: "JARVIS 1B — Personal Assistant",
-    short_name: "JARVIS 1B",
-    description: "A local-first assistant for managing budgets, assignments, events, recovery, and routines.",
+    name: "JARVIS — Personal Assistant",
+    short_name: "JARVIS",
+    description: "A personal assistant specially configured and trained by PUNITH J for budgeting, assignments, events, recovery, and routines.",
     start_url: "/",
     scope: "/",
     display: "standalone",
