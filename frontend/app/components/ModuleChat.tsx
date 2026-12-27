@@ -47,6 +47,7 @@ function Composer({
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         aria-label={placeholder}
+        maxLength={4000}
         autoComplete="off"
         enterKeyHint="send"
         disabled={loading}
@@ -76,12 +77,24 @@ export function ModuleChat({
   onSend: (text?: string) => void;
 }) {
   const threadRef = useRef<HTMLDivElement>(null);
+  const shouldAutoScroll = useRef(true);
+  const previousMessageCount = useRef(messages.length);
 
-  // Scroll the thread itself, never the page.
+  // Keep streamed text in view unless the user has scrolled back to read.
   useEffect(() => {
-    const thread = threadRef.current;
-    if (thread) thread.scrollTo({ top: thread.scrollHeight, behavior: "smooth" });
-  }, [messages.length, loading]);
+    if (messages.length > previousMessageCount.current) {
+      shouldAutoScroll.current = true;
+    }
+    previousMessageCount.current = messages.length;
+
+    const frame = window.requestAnimationFrame(() => {
+      const thread = threadRef.current;
+      if (thread && shouldAutoScroll.current) {
+        thread.scrollTop = thread.scrollHeight;
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [messages.length, messages[messages.length - 1]?.content, loading]);
 
   return (
     <div className="chat surface" data-module={module.id}>
@@ -99,7 +112,18 @@ export function ModuleChat({
           </div>
         </div>
       ) : (
-        <div className="thread" ref={threadRef} role="log" aria-live="polite" aria-label={`${module.label} conversation`}>
+        <div
+          className="thread"
+          ref={threadRef}
+          role="log"
+          aria-live="polite"
+          aria-label={`${module.label} conversation`}
+          onScroll={(event) => {
+            const thread = event.currentTarget;
+            shouldAutoScroll.current =
+              thread.scrollHeight - thread.clientHeight - thread.scrollTop < 96;
+          }}
+        >
           {messages.map((message) => {
             const time = formatTime(message.createdAt);
             return (

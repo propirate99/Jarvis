@@ -2,6 +2,8 @@ import type { Metadata, Viewport } from "next";
 import { Instrument_Serif, Manrope } from "next/font/google";
 import "./globals.css";
 
+const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+
 // UI text: clean geometric sans. Headlines: refined serif for the premium feel.
 const manrope = Manrope({
   variable: "--font-manrope",
@@ -17,11 +19,17 @@ const instrumentSerif = Instrument_Serif({
 export const metadata: Metadata = {
   title: "JARVIS",
   description: "A personal assistant specially configured and trained by PUNITH J for budgeting, assignments, events, recovery, and routines.",
+  applicationName: "JARVIS",
   authors: [{ name: "PUNITH J" }],
   icons: {
-    icon: "/app-logo.png",
-    shortcut: "/app-logo.png",
-    apple: "/app-logo.png",
+    icon: `${basePath}/jarvis-icon-192.png`,
+    shortcut: `${basePath}/jarvis-icon-192.png`,
+    apple: `${basePath}/apple-touch-icon.png`,
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "JARVIS",
   },
 };
 
@@ -37,7 +45,6 @@ export const viewport: Viewport = {
   viewportFit: "cover",
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

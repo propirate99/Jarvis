@@ -15,6 +15,9 @@ const nextConfig: NextConfig = {
   output: isGithubPages ? "export" : undefined,
   basePath: isGithubPages ? "/Jarvis" : "",
   assetPrefix: isGithubPages ? "/Jarvis/" : undefined,
+  env: {
+    NEXT_PUBLIC_BASE_PATH: isGithubPages ? "/Jarvis" : "",
+  },
   images: {
     unoptimized: true,
   },

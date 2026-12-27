@@ -1,6 +1,8 @@
 {
   "name": "jarvis-frontend",
   "version": "0.1.0",
+  "description": "Responsive, installable JARVIS web app for local-first personal assistant workflows.",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "dev": "next dev",

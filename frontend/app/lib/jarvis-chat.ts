@@ -195,60 +195,64 @@ export async function sendTurn(
   };
 
   let response: Response;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 130_000);
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
-    response = await authorizedFetch(directUrl, {
-      method: "POST",
-      headers: { Accept: "text/event-stream", "Content-Type": "application/json" },
-      body: JSON.stringify({ message }),
-    });
-  } catch (caught) {
-    if (caught instanceof TypeError) return fallbackPost();
-    throw caught;
-  }
-  if (!response.ok) throw await responseError(response);
-  if (!response.body) return fallbackPost();
-
-  let accumulated = "";
-  let finalId = `m-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  let finalCreatedAt = new Date().toISOString();
-  let buffer = "";
-  let receivedDone = false;
-  const decoder = new TextDecoder();
-  const reader = response.body.getReader();
-
-  function processEvent(event: string): boolean {
-    const data = event
-      .split(/\r?\n/)
-      .filter((line) => line.startsWith("data:"))
-      .map((line) => line.slice(5).trimStart())
-      .join("\n");
-    if (!data) return false;
-    if (data === "[DONE]") return true;
-    let chunk: {
-      delta?: string;
-      done?: boolean;
-      id?: number;
-      created_at?: string;
-      error?: string;
-    };
     try {
-      chunk = JSON.parse(data) as typeof chunk;
-    } catch {
+      response = await authorizedFetch(directUrl, {
+        method: "POST",
+        headers: { Accept: "text/event-stream", "Content-Type": "application/json" },
+        body: JSON.stringify({ message }),
+        signal: controller.signal,
+      });
+    } catch (caught) {
+      if (caught instanceof TypeError) return await fallbackPost();
+      throw caught;
+    }
+    if (!response.ok) throw await responseError(response);
+    if (!response.body) return await fallbackPost();
+
+    let accumulated = "";
+    let finalId = `m-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    let finalCreatedAt = new Date().toISOString();
+    let buffer = "";
+    let receivedDone = false;
+    const decoder = new TextDecoder();
+    reader = response.body.getReader();
+
+    function processEvent(event: string): boolean {
+      const data = event
+        .split(/\r?\n/)
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart())
+        .join("\n");
+      if (!data) return false;
+      if (data === "[DONE]") return true;
+      let chunk: {
+        delta?: string;
+        done?: boolean;
+        id?: number;
+        created_at?: string;
+        error?: string;
+      };
+      try {
+        chunk = JSON.parse(data) as typeof chunk;
+      } catch {
+        return false;
+      }
+      if (chunk.error) throw new Error(chunk.error);
+      if (chunk.delta) {
+        accumulated += chunk.delta;
+        onDelta?.(chunk.delta);
+      }
+      if (chunk.done) {
+        if (chunk.id) finalId = String(chunk.id);
+        if (chunk.created_at) finalCreatedAt = toIso(chunk.created_at);
+      }
       return false;
     }
-    if (chunk.error) throw new Error(chunk.error);
-    if (chunk.delta) {
-      accumulated += chunk.delta;
-      onDelta?.(chunk.delta);
-    }
-    if (chunk.done) {
-      if (chunk.id) finalId = String(chunk.id);
-      if (chunk.created_at) finalCreatedAt = toIso(chunk.created_at);
-    }
-    return false;
-  }
 
-  try {
     while (!receivedDone) {
       const { value, done } = await reader.read();
       buffer = (buffer + decoder.decode(value, { stream: !done })).replace(/\r\n/g, "\n");
@@ -261,22 +265,28 @@ export async function sendTurn(
       }
       if (done) {
         if (buffer.trim()) receivedDone = processEvent(buffer);
+        if (!receivedDone) {
+          throw new Error("The connection stopped before JARVIS finished replying. Please retry.");
+        }
         break;
       }
     }
-  } catch (caught) {
-    if (!accumulated) throw caught;
-  } finally {
-    await reader.cancel().catch(() => undefined);
-  }
 
-  if (!accumulated) return fallbackPost();
-  return {
-    id: finalId,
-    role: "assistant",
-    content: accumulated,
-    createdAt: finalCreatedAt,
-  };
+    return {
+      id: finalId,
+      role: "assistant",
+      content: accumulated,
+      createdAt: finalCreatedAt,
+    };
+  } catch (caught) {
+    if (controller.signal.aborted) {
+      throw new Error("JARVIS took too long to respond. Please try again.");
+    }
+    throw caught;
+  } finally {
+    clearTimeout(timeout);
+    await reader?.cancel().catch(() => undefined);
+  }
 }
 
 export async function resetThread(moduleId: ModuleId): Promise<void> {
@@ -363,17 +373,25 @@ export function useModuleChat(moduleId: ModuleId, active: boolean) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const started = useRef(false);
+  const historyLoaded = useRef(false);
 
-  // Load this module's saved history once, the first time its tab is opened.
+  // Load saved history on first open, and retry after the user returns to the tab.
   useEffect(() => {
-    if (!active || started.current) return;
-    started.current = true;
+    if (!active || historyLoaded.current) return;
+    let cancelled = false;
     fetchHistory(moduleId)
-      .then((history) => setMessages((previous) => (previous.length === 0 ? history : previous)))
+      .then((history) => {
+        if (cancelled) return;
+        historyLoaded.current = true;
+        setMessages((previous) => (previous.length === 0 ? history : previous));
+        setNotice("");
+      })
       .catch(() => {
-        /* backend offline: start with an empty chat */
+        if (!cancelled) setNotice("Couldn't load the saved conversation. Return to this tab to retry.");
       });
+    return () => {
+      cancelled = true;
+    };
   }, [active, moduleId]);
 
   const send = useCallback(

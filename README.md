@@ -1,8 +1,6 @@
 # JARVIS
 
-JARVIS is a local-first personal assistant, specially configured and trained by PUNITH J for budgeting, assignments, events, recovery, and productivity. It uses a Next.js interface and FastAPI backend with isolated workspaces for overview, general assistance, budgeting, assignments, events, recovery, and behaviour.
-
-No chat or domain data leaves the machine unless you explicitly configure a remote backend or tunnel.
+JARVIS is a local-first personal assistant for budgeting, assignments, events, recovery, and daily routines. Its responsive, installable Next.js app connects to a FastAPI backend that stores workspace data in SQLite and streams replies from a locally configured AI runtime. Data stays on your machine unless you intentionally configure a remote API or tunnel.
 
 ## Features
 
@@ -12,6 +10,7 @@ No chat or domain data leaves the machine unless you explicitly configure a remo
 - SQLite persistence
 - Deterministic record queries for reliable financial and personal-data answers
 - Mobile and LAN access
+- Installable web app for supported browsers and mobile home screens
 - Optional Cloudflare tunnel and GitHub Pages deployment
 - Crisis-language safeguards and academic-scope guardrails
 
@@ -145,6 +144,8 @@ The GitHub Actions workflow builds and deploys the static frontend to GitHub Pag
 
 GitHub Pages hosts static frontend assets only. It does not run the local AI or FastAPI backend.
 
+The deployed HTTPS site can be installed from supported browsers using the **Install** control in the app header. On iPhone or iPad, open it in Safari and choose **Share → Add to Home Screen**. The app shell can launch offline, but backend features still require an API connection.
+
 ## Safety and Privacy
 
 - JARVIS stores domain records and chat history in local SQLite.
@@ -155,3 +156,7 @@ GitHub Pages hosts static frontend assets only. It does not run the local AI or 
 - The mobile helper binds the API to loopback. The shared access key is not an account system; only use LAN mode on a trusted network, and use HTTPS when accessing JARVIS remotely.
 - The assistant is not a medical, clinical, or emergency service.
 - Recovery content should not replace professional care.
+
+## License
+
+This repository's original source code and documentation are licensed under the MIT License; see [LICENSE](LICENSE). Third-party dependencies, fonts, and assets remain under their respective licenses.

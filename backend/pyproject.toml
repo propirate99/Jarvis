@@ -1,6 +1,8 @@
 [project]
 name = "jarvis-backend"
 version = "0.1.0"
+description = "Local-first FastAPI backend for the JARVIS personal assistant."
+license = "MIT"
 requires-python = ">=3.13"
 dependencies = [
     "fastapi[standard]>=0.165.0",

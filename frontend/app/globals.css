@@ -483,6 +483,43 @@ p {
   gap: 10px;
 }
 
+.install-button {
+  color: var(--text);
+}
+
+.install-help {
+  position: fixed;
+  top: max(76px, env(safe-area-inset-top, 0px));
+  right: 18px;
+  z-index: 100;
+  width: min(320px, calc(100vw - 28px));
+  padding: 18px 42px 18px 18px;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  background: var(--solid);
+  box-shadow: 0 16px 44px var(--shadow);
+}
+
+.install-help strong {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.install-help p {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.install-help-close {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 22px;
+}
+
 /* controls inside glass are flat chips (no glass on glass) */
 .pill {
   display: inline-flex;
@@ -1171,6 +1208,14 @@ p {
     display: none;
   }
 
+  .topbar-right .avatar {
+    display: none;
+  }
+
+  .composer input {
+    font-size: 16px;
+  }
+
   .content {
     padding-top: 24px;
   }
@@ -1219,9 +1264,59 @@ p {
     z-index: 25;
   }
 
+  .chat-error {
+    right: 10px;
+    bottom: calc(154px + env(safe-area-inset-bottom, 0px));
+    left: 10px;
+  }
+
   .workspace {
     padding: 24px;
     border-radius: 28px;
+  }
+}
+
+@media (max-width: 640px) and (max-height: 700px) {
+  .heading {
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  .heading h1 {
+    font-size: clamp(28px, 8vw, 32px);
+  }
+
+  .heading p {
+    display: none;
+  }
+
+  .chat {
+    height: max(350px, calc(100vh - 217px));
+    height: max(350px, calc(100dvh - 217px));
+    min-height: 350px;
+  }
+
+  .welcome {
+    justify-content: flex-start;
+    padding: 20px 14px 160px;
+  }
+
+  .welcome .orb.big,
+  .welcome p {
+    display: none;
+  }
+
+  .welcome h2 {
+    font-size: 28px;
+  }
+
+  .chips.center {
+    margin-top: 14px;
+  }
+
+  .chips button {
+    padding: 8px 12px;
+    font-size: 12px;
   }
 }
 

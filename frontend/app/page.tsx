@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { CSSProperties } from "react";
 import Image from "next/image";
 import { Icon } from "./components/Icon";
+import { InstallAppButton } from "./components/InstallAppButton";
 import { ModuleChat } from "./components/ModuleChat";
 import { trackPointer, useLiquidLens } from "./lib/glass";
 import { checkHealth, useModuleChat } from "./lib/jarvis-chat";
@@ -122,6 +123,20 @@ export default function Home() {
     };
   }, []);
 
+  useEffect(() => {
+    if (process.env.NODE_ENV !== "production" || !("serviceWorker" in navigator)) return;
+
+    const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+    void navigator.serviceWorker
+      .register(`${basePath}/service-worker.js`, {
+        scope: `${basePath}/`,
+        updateViaCache: "none",
+      })
+      .catch((error: unknown) => {
+        console.error("JARVIS offline support could not be enabled.", error);
+      });
+  }, []);
+
   function handleRetryConnection() {
     setBackendStatus("checking");
     checkHealth()
@@ -136,7 +151,7 @@ export default function Home() {
   }
 
   const activeIndex = Math.max(0, MODULES.findIndex((module) => module.id === activeId));
-  const statusText = backendStatus === "online" ? "Local AI ready" : backendStatus === "checking" ? "Connecting" : "Offline";
+  const statusText = backendStatus === "online" ? "Service online" : backendStatus === "checking" ? "Connecting" : "Offline";
 
   return (
     <main className="app">
@@ -181,6 +196,7 @@ export default function Home() {
             <span className="topbar-date">{currentDate || "Your workspace"}</span>
           </div>
           <div className="topbar-right">
+            <InstallAppButton />
             <button
               type="button"
               className="pill"
