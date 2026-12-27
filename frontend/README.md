@@ -23,7 +23,7 @@ Open [http://localhost:3000](http://localhost:3000). The backend should be avail
 
 ## Backend Configuration
 
-Set `NEXT_PUBLIC_JARVIS_API_URL` or `NEXT_PUBLIC_API_URL` to the FastAPI origin. The default is `http://127.0.0.1:8000`.
+Local development proxies API traffic through Next.js to `http://127.0.0.1:8000`. The backend requires a `JARVIS_API_TOKEN` of at least 32 characters; the browser prompts for it and keeps it only in the current tab. Configure `NEXT_PUBLIC_JARVIS_API_URL` or `NEXT_PUBLIC_API_URL` only for a remote HTTPS backend. The mobile helper binds FastAPI to loopback and proxies API calls through the LAN-accessible frontend.
 
 For GitHub Pages builds, set `GITHUB_PAGES=true` in the build environment. The Next.js configuration enables static export and the `/Jarvis` base path.
 

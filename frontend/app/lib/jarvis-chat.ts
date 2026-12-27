@@ -16,21 +16,33 @@ export type ChatMessage = {
    If your endpoints differ, change them here and nowhere else.
    Every call takes a moduleId, so there is no global conversation.
 
-   DESIGN NOTE — no hardcoded hostnames:
-   The Next.js next.config.ts rewrites /api/*, /chat/*, /health, etc.
-   to the FastAPI backend.  The browser therefore always POSTs to the
-   same origin that served the page (whether that is localhost:3000 or
-   192.168.x.x:3000), so the app works identically on desktop and on
-   any mobile device that shares the same Wi-Fi network.
+   DESIGN NOTE:
+   Local browsers use the same-origin Next.js proxy, keeping the API bound
+   to loopback. Hosted GitHub Pages uses an explicitly configured HTTPS API.
    ===================================================================== */
 
 /**
- * Invisible backend API URL resolution:
+ * Backend API URL resolution:
  * 1. NEXT_PUBLIC_API_URL environment variable if provided at build time (e.g., via GitHub Actions)
  * 2. Query parameter override (?api=https://... or ?backend=...) saved silently to localStorage
  * 3. Stored localStorage URL ("jarvis_api_url")
- * 4. Dynamic window.location.hostname fallback when running locally on Wi-Fi (or 127.0.0.1:8000)
+ * 4. Same-origin Next.js proxy for local/LAN use
  */
+function normalizeApiUrl(value: string): string {
+  const url = new URL(value.trim(), window.location.href);
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error("The JARVIS API URL must use HTTP or HTTPS.");
+  }
+  if (url.username || url.password) {
+    throw new Error("Do not put credentials in the JARVIS API URL.");
+  }
+  const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (url.protocol === "http:" && !loopback) {
+    throw new Error("Remote JARVIS backends must use HTTPS.");
+  }
+  return url.toString().replace(/\/+$/, "");
+}
+
 export function getApiBase(): string {
   const envUrl =
     process.env.NEXT_PUBLIC_API_URL ||
@@ -42,31 +54,35 @@ export function getApiBase(): string {
   }
 
   // Check URL query parameter: ?api=https://... or ?backend=...
+  let queryApi: string | null = null;
   try {
     const params = new URLSearchParams(window.location.search);
-    const queryApi = params.get("api") || params.get("backend");
-    if (queryApi && queryApi.trim()) {
-      const cleanUrl = queryApi.trim().replace(/\/+$/, "");
-      localStorage.setItem("jarvis_api_url", cleanUrl);
-      return cleanUrl;
-    }
+    queryApi = params.get("api") || params.get("backend");
   } catch {
-    // ignore query parameter access errors
+    // The browser URL is unavailable; continue with configured fallbacks.
+  }
+  if (queryApi?.trim()) {
+    const cleanUrl = normalizeApiUrl(queryApi);
+    try {
+      localStorage.setItem("jarvis_api_url", cleanUrl);
+    } catch {
+      // The URL remains usable for this page even when storage is disabled.
+    }
+    return cleanUrl;
   }
 
   // Check silently stored localStorage URL
+  let storedUrl: string | null = null;
   try {
-    const stored = localStorage.getItem("jarvis_api_url");
-    if (stored && stored.trim()) {
-      return stored.trim().replace(/\/+$/, "");
-    }
+    storedUrl = localStorage.getItem("jarvis_api_url");
   } catch {
-    // ignore localStorage access errors
+    // Continue to the configured URL if storage is disabled.
   }
+  if (storedUrl?.trim()) return normalizeApiUrl(storedUrl);
 
   // Build-time env URL fallback
   if (envUrl && envUrl.trim()) {
-    return envUrl.trim().replace(/\/+$/, "");
+    return normalizeApiUrl(envUrl);
   }
 
   // Dynamic hostname resolution for local development & Wi-Fi LAN
@@ -79,7 +95,7 @@ export function getApiBase(): string {
     /^172\.(1[6-9]|2\d|3[01])\.\d+\.\d+$/.test(host);
 
   if (isLocal) {
-    return `${window.location.protocol}//${host}:8000`;
+    return "";
   }
 
   // Hosted on GitHub Pages without configured tunnel defaults to local backend
@@ -116,9 +132,43 @@ export function getBackendUrls() {
 }
 
 const THREAD = "main";
+const TOKEN_STORAGE_PREFIX = "jarvis_api_token:";
 
 const threadPath = (moduleId: ModuleId) =>
   `/api/modules/${MODULE_BY_ID[moduleId].apiId}/threads/${THREAD}`;
+
+function tokenStorageKey(): string {
+  return `${TOKEN_STORAGE_PREFIX}${new URL(getApiBase(), window.location.href).origin}`;
+}
+
+async function authorizedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  let token = sessionStorage.getItem(tokenStorageKey());
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+
+  let response = await fetch(input, { ...init, headers, cache: "no-store" });
+  if (response.status !== 401 || typeof window === "undefined") return response;
+
+  const origin = new URL(getApiBase(), window.location.href).origin;
+  const entered = window.prompt(`Enter the JARVIS access key for ${origin}. It is kept only for this browser tab.`);
+  if (entered === null) return response;
+  token = entered.trim();
+  if (token.length < 32) {
+    throw new Error("The JARVIS access key must be at least 32 characters.");
+  }
+
+  sessionStorage.setItem(tokenStorageKey(), token);
+  headers.set("Authorization", `Bearer ${token}`);
+  response = await fetch(input, { ...init, headers, cache: "no-store" });
+  if (response.status === 401) sessionStorage.removeItem(tokenStorageKey());
+  return response;
+}
+
+async function responseError(response: Response): Promise<Error> {
+  const data: unknown = await response.json().catch(() => ({}));
+  const detail = data && typeof data === "object" && "detail" in data ? data.detail : undefined;
+  return new Error(typeof detail === "string" ? detail : `Request failed (${response.status})`);
+}
 
 export async function fetchHistory(moduleId: ModuleId): Promise<ChatMessage[]> {
   const data = await http<RawMessage[] | { messages?: RawMessage[] }>(`${threadPath(moduleId)}/messages`);
@@ -127,102 +177,106 @@ export async function fetchHistory(moduleId: ModuleId): Promise<ChatMessage[]> {
 }
 
 /**
- * sendTurn — Real-time SSE streaming with automatic POST fallback.
+ * sendTurn — Authenticated SSE response with automatic POST fallback.
  */
 export async function sendTurn(
   moduleId: ModuleId,
   message: string,
   onDelta?: (token: string) => void
 ): Promise<ChatMessage> {
-  const streamPath = `${threadPath(moduleId)}/stream?message=${encodeURIComponent(message)}`;
+  const streamPath = `${threadPath(moduleId)}/stream`;
   const directUrl = `${getApiBase()}${streamPath}`;
+  const fallbackPost = async () => {
+    const data = await http<RawMessage>(`${threadPath(moduleId)}/chat`, {
+      method: "POST",
+      body: JSON.stringify({ message }),
+    });
+    return normalise({ ...data, role: "assistant" }, "assistant");
+  };
 
-  return new Promise<ChatMessage>((resolve, reject) => {
-    let resolved = false;
-    let accumulated = "";
-    let finalId = `m-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    let finalCreatedAt = new Date().toISOString();
+  let response: Response;
+  try {
+    response = await authorizedFetch(directUrl, {
+      method: "POST",
+      headers: { Accept: "text/event-stream", "Content-Type": "application/json" },
+      body: JSON.stringify({ message }),
+    });
+  } catch (caught) {
+    if (caught instanceof TypeError) return fallbackPost();
+    throw caught;
+  }
+  if (!response.ok) throw await responseError(response);
+  if (!response.body) return fallbackPost();
 
-    let es: EventSource | null = null;
+  let accumulated = "";
+  let finalId = `m-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  let finalCreatedAt = new Date().toISOString();
+  let buffer = "";
+  let receivedDone = false;
+  const decoder = new TextDecoder();
+  const reader = response.body.getReader();
+
+  function processEvent(event: string): boolean {
+    const data = event
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trimStart())
+      .join("\n");
+    if (!data) return false;
+    if (data === "[DONE]") return true;
+    let chunk: {
+      delta?: string;
+      done?: boolean;
+      id?: number;
+      created_at?: string;
+      error?: string;
+    };
     try {
-      es = new EventSource(directUrl);
+      chunk = JSON.parse(data) as typeof chunk;
     } catch {
-      // EventSource instantiation failed, fallback immediately
-      fallbackPost();
-      return;
+      return false;
     }
-
-    function fallbackPost() {
-      if (resolved) return;
-      resolved = true;
-      if (es) {
-        es.close();
-        es = null;
-      }
-      http<RawMessage>(`${threadPath(moduleId)}/chat`, {
-        method: "POST",
-        body: JSON.stringify({ message }),
-      })
-        .then((data) => resolve(normalise({ ...data, role: "assistant" }, "assistant")))
-        .catch(reject);
+    if (chunk.error) throw new Error(chunk.error);
+    if (chunk.delta) {
+      accumulated += chunk.delta;
+      onDelta?.(chunk.delta);
     }
+    if (chunk.done) {
+      if (chunk.id) finalId = String(chunk.id);
+      if (chunk.created_at) finalCreatedAt = toIso(chunk.created_at);
+    }
+    return false;
+  }
 
-    es.onmessage = (event) => {
-      if (event.data === "[DONE]") {
-        if (es) es.close();
-        resolved = true;
-        resolve({
-          id: finalId,
-          role: "assistant",
-          content: accumulated,
-          createdAt: finalCreatedAt,
-        });
-        return;
+  try {
+    while (!receivedDone) {
+      const { value, done } = await reader.read();
+      buffer = (buffer + decoder.decode(value, { stream: !done })).replace(/\r\n/g, "\n");
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary >= 0) {
+        receivedDone = processEvent(buffer.slice(0, boundary));
+        buffer = buffer.slice(boundary + 2);
+        if (receivedDone) break;
+        boundary = buffer.indexOf("\n\n");
       }
-      try {
-        const chunk = JSON.parse(event.data) as {
-          delta?: string;
-          done?: boolean;
-          id?: number;
-          created_at?: string;
-          error?: string;
-        };
-        if (chunk.error) {
-          if (es) es.close();
-          resolved = true;
-          reject(new Error(chunk.error));
-          return;
-        }
-        if (chunk.delta) {
-          accumulated += chunk.delta;
-          onDelta?.(chunk.delta);
-        }
-        if (chunk.done) {
-          if (chunk.id) finalId = String(chunk.id);
-          if (chunk.created_at) finalCreatedAt = toIso(chunk.created_at);
-        }
-      } catch {
-        // malformed chunk
+      if (done) {
+        if (buffer.trim()) receivedDone = processEvent(buffer);
+        break;
       }
-    };
+    }
+  } catch (caught) {
+    if (!accumulated) throw caught;
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
 
-    es.onerror = () => {
-      // If error occurs before any tokens received, fall back to POST
-      if (!accumulated) {
-        fallbackPost();
-      } else {
-        // Already received partial tokens; finish what we have
-        if (es) es.close();
-        resolved = true;
-        resolve({
-          id: finalId,
-          role: "assistant",
-          content: accumulated,
-          createdAt: finalCreatedAt,
-        });
-      }
-    };
-  });
+  if (!accumulated) return fallbackPost();
+  return {
+    id: finalId,
+    role: "assistant",
+    content: accumulated,
+    createdAt: finalCreatedAt,
+  };
 }
 
 export async function resetThread(moduleId: ModuleId): Promise<void> {
@@ -264,25 +318,20 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
   const directUrl = `${getApiBase()}${path}`;
   let response: Response;
   try {
-    response = await fetch(directUrl, {
+    response = await authorizedFetch(directUrl, {
       ...init,
       headers: { "Content-Type": "application/json", ...init?.headers },
     });
-    if (!response.ok) {
-      throw new Error(`Direct request returned status ${response.status}`);
-    }
-  } catch {
+  } catch (caught) {
+    if (!(caught instanceof TypeError)) throw caught;
     // If direct connection fails, fall back to Next.js proxy rewrite
-    response = await fetch(path, {
+    response = await authorizedFetch(path, {
       ...init,
       headers: { "Content-Type": "application/json", ...init?.headers },
     });
   }
-  const data: unknown = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const detail = (data as { detail?: unknown }).detail;
-    throw new Error(typeof detail === "string" ? detail : `Request failed (${response.status})`);
-  }
+  if (!response.ok) throw await responseError(response);
+  const data: unknown = await response.json();
   return data as T;
 }
 
@@ -306,8 +355,7 @@ function normalise(raw: RawMessage, fallbackRole: ChatMessage["role"]): ChatMess
    One call per module page. All state lives inside that call, so a draft,
    a spinner, an error or a reset in one module cannot reach another one.
 
-   Streaming: each token from the SSE stream is appended to the last
-   "assistant" bubble in real time, so the user sees the reply being typed.
+   The filtered SSE reply is appended when generation and output checks finish.
    ===================================================================== */
 export function useModuleChat(moduleId: ModuleId, active: boolean) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
