@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import path from "node:path";
 
 const isGithubPages = process.env.GITHUB_PAGES === "true" || process.env.GITHUB_ACTIONS === "true";
 const BACKEND_URL = process.env.JARVIS_BACKEND_URL ?? "http://127.0.0.1:8000";
@@ -22,62 +23,44 @@ const nextConfig: NextConfig = {
     unoptimized: true,
   },
   allowedDevOrigins,
-  async rewrites() {
-    return [
-      // Proxy all /api/* and /health, /chat, /modules etc. to the FastAPI backend.
-      // This means the browser always talks to the Next.js server on its own origin,
-      // so there is no CORS issue and no hardcoded hostname on the client.
-      {
-        source: "/api/:path*",
-        destination: `${BACKEND_URL}/api/:path*`,
-      },
-      {
-        source: "/health",
-        destination: `${BACKEND_URL}/health`,
-      },
-      {
-        source: "/chat/:path*",
-        destination: `${BACKEND_URL}/chat/:path*`,
-      },
-      {
-        source: "/modules/:path*",
-        destination: `${BACKEND_URL}/modules/:path*`,
-      },
-      {
-        source: "/reset",
-        destination: `${BACKEND_URL}/reset`,
-      },
-      {
-        source: "/overview/:path*",
-        destination: `${BACKEND_URL}/overview/:path*`,
-      },
-      {
-        source: "/budget/:path*",
-        destination: `${BACKEND_URL}/budget/:path*`,
-      },
-      {
-        source: "/assignments/:path*",
-        destination: `${BACKEND_URL}/assignments/:path*`,
-      },
-      {
-        source: "/events/:path*",
-        destination: `${BACKEND_URL}/events/:path*`,
-      },
-      {
-        source: "/recovery/:path*",
-        destination: `${BACKEND_URL}/recovery/:path*`,
-      },
-      {
-        source: "/behaviour/:path*",
-        destination: `${BACKEND_URL}/behaviour/:path*`,
-      },
-      {
-        source: "/preferences/:path*",
-        destination: `${BACKEND_URL}/preferences/:path*`,
-      },
-    ];
-  },
+  ...(isGithubPages
+    ? {}
+    : {
+        async headers() {
+          return [
+            {
+              source: "/:path*",
+              headers: [
+                { key: "X-Content-Type-Options", value: "nosniff" },
+                { key: "X-Frame-Options", value: "DENY" },
+                { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+                { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+              ],
+            },
+          ];
+        },
+        async rewrites() {
+          return [
+            { source: "/api/:path*", destination: `${BACKEND_URL}/api/:path*` },
+            { source: "/auth/:path*", destination: `${BACKEND_URL}/auth/:path*` },
+            { source: "/health", destination: `${BACKEND_URL}/health` },
+            { source: "/chat/:path*", destination: `${BACKEND_URL}/chat/:path*` },
+            { source: "/modules/:path*", destination: `${BACKEND_URL}/modules/:path*` },
+            { source: "/reset", destination: `${BACKEND_URL}/reset` },
+            { source: "/overview/:path*", destination: `${BACKEND_URL}/overview/:path*` },
+            { source: "/budget/:path*", destination: `${BACKEND_URL}/budget/:path*` },
+            { source: "/assignments/:path*", destination: `${BACKEND_URL}/assignments/:path*` },
+            { source: "/events/:path*", destination: `${BACKEND_URL}/events/:path*` },
+            { source: "/recovery/:path*", destination: `${BACKEND_URL}/recovery/:path*` },
+            { source: "/activity-logs/:path*", destination: `${BACKEND_URL}/activity-logs/:path*` },
+            { source: "/productivity/:path*", destination: `${BACKEND_URL}/productivity/:path*` },
+            { source: "/profile", destination: `${BACKEND_URL}/profile` },
+            { source: "/profile/:path*", destination: `${BACKEND_URL}/profile/:path*` },
+          ];
+        },
+      }),
   turbopack: {
+    root: path.resolve(__dirname),
     rules: {
       "*.css": {
         loaders: ["@tailwindcss/turbopack"],

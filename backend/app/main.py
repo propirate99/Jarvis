@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Literal
 
-import asyncio
 import hmac
 import json
 import os
@@ -38,12 +38,35 @@ OLLAMA_CHAT_URL = "http://127.0.0.1:11434/api/chat"
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = PROJECT_ROOT / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
-DB_PATH = DATA_DIR / "jarvis.db"
+_env_db_path = os.environ.get("JARVIS_DB_PATH", "").strip()
+DB_PATH = Path(_env_db_path).expanduser() if _env_db_path else (DATA_DIR / "jarvis.db")
+if _env_db_path:
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+ALLOWED_ORIGINS = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://propirate99.github.io",
+]
+_jarvis_web_origin = os.environ.get("JARVIS_WEB_ORIGIN", "").strip()
+if _jarvis_web_origin:
+    for _orig in _jarvis_web_origin.split(","):
+        _cleaned = _orig.strip().rstrip("/")
+        if _cleaned and _cleaned not in ALLOWED_ORIGINS:
+            ALLOWED_ORIGINS.append(_cleaned)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    yield
+
 
 app = FastAPI(
     title=APP_NAME,
     description="Local-first multi-module assistant with isolated chat state, memory, and schemas",
     version="2.1.0",
+    lifespan=lifespan,
 )
 
 # ----------------------------------------------------------------
@@ -53,11 +76,41 @@ MAX_REQUEST_BYTES = 64 * 1024
 RATE_LIMIT_REQUESTS = 120
 RATE_LIMIT_WINDOW_SECONDS = 60
 _request_counts: dict[str, tuple[float, int]] = {}
+THREAD_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+
+
+def _prune_rate_limits(now: float) -> None:
+    """Drop expired rate-limit windows without wiping active client counters."""
+    expired = [key for key, (start, _) in _request_counts.items() if now - start >= RATE_LIMIT_WINDOW_SECONDS]
+    for key in expired:
+        _request_counts.pop(key, None)
+
+
+def _client_ip(request: Request) -> str:
+    if os.environ.get("JARVIS_TRUST_PROXY", "").strip().lower() in {"1", "true", "yes"}:
+        cf_ip = request.headers.get("cf-connecting-ip", "").strip()
+        if cf_ip:
+            return cf_ip
+        xff = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        if xff:
+            return xff
+    return request.client.host if request.client else "unknown"
+
+
+def _add_security_headers(response, path: str) -> None:
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if path not in {"/docs", "/redoc"}:
+        response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+    if path != "/health":
+        response.headers["Cache-Control"] = "no-store"
 
 
 @app.middleware("http")
 async def protect_api(request: Request, call_next):
-    response: JSONResponse | None = None
+    response = None
     if request.url.path != "/health" and request.method != "OPTIONS":
         configured_token = os.environ.get("JARVIS_API_TOKEN", "").strip()
         if len(configured_token) < 32:
@@ -66,8 +119,10 @@ async def protect_api(request: Request, call_next):
                 content={"detail": "Backend access key is not configured. Set JARVIS_API_TOKEN to a random value of at least 32 characters."},
             )
         else:
-            client_ip = request.client.host if request.client else "unknown"
+            client_ip = _client_ip(request)
             now = time.monotonic()
+            if len(_request_counts) > 10_000:
+                _prune_rate_limits(now)
             window_start, count = _request_counts.get(client_ip, (now, 0))
             if now - window_start >= RATE_LIMIT_WINDOW_SECONDS:
                 window_start, count = now, 0
@@ -75,9 +130,6 @@ async def protect_api(request: Request, call_next):
                 response = JSONResponse(status_code=429, content={"detail": "Too many requests. Please wait and try again."})
             else:
                 _request_counts[client_ip] = (window_start, count + 1)
-                if len(_request_counts) > 10_000:
-                    _request_counts.clear()
-                    _request_counts[client_ip] = (window_start, count + 1)
 
                 authorization = request.headers.get("authorization", "")
                 provided_token = authorization.removeprefix("Bearer ").strip()
@@ -92,36 +144,32 @@ async def protect_api(request: Request, call_next):
                             too_large = True
                         if too_large:
                             response = JSONResponse(status_code=413, content={"detail": "Request body is too large."})
+                    elif request.method in {"POST", "PUT", "PATCH"}:
+                        # Enforce body size limit even when Content-Length is absent (e.g. chunked transfer)
+                        chunks: list[bytes] = []
+                        total_bytes = 0
+                        async for chunk in request.stream():
+                            total_bytes += len(chunk)
+                            if total_bytes > MAX_REQUEST_BYTES:
+                                response = JSONResponse(status_code=413, content={"detail": "Request body is too large."})
+                                break
+                            chunks.append(chunk)
+                        if response is None:
+                            body = b"".join(chunks)
+                            request._body = body
 
     if response is None:
         response = await call_next(request)
 
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "no-referrer"
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-    if request.url.path not in {"/docs", "/redoc"}:
-        response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
-    if request.url.path != "/health":
-        response.headers["Cache-Control"] = "no-store"
+    _add_security_headers(response, request.url.path)
     return response
 
 # ----------------------------------------------------------------
 # CORS: explicit origins only; CORS is not a replacement for the access key.
 # ----------------------------------------------------------------
-_extra_origins: list[str] = []
-_jarvis_web_origin = os.environ.get("JARVIS_WEB_ORIGIN", "").strip()
-if _jarvis_web_origin:
-    _extra_origins.append(_jarvis_web_origin)
-
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "https://propirate99.github.io",
-        *_extra_origins,
-    ],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
@@ -157,34 +205,18 @@ DOMAIN_KEYWORDS: dict[str, tuple[str, ...]] = {
 
 
 def db() -> sqlite3.Connection:
-    connection = sqlite3.connect(DB_PATH)
+    connection = sqlite3.connect(DB_PATH, timeout=10.0)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute("PRAGMA busy_timeout = 5000")
     return connection
 
 
 def init_db() -> None:
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     connection = db()
     try:
-        # Check if chat_threads table exists and needs migration for assistant/academics
-        table_sql = connection.execute(
-            "SELECT sql FROM sqlite_master WHERE type='table' AND name='chat_threads'"
-        ).fetchone()
-        if table_sql and "assistant" not in table_sql[0]:
-            connection.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS chat_threads_migrated (
-                    module_id TEXT PRIMARY KEY,
-                    title TEXT NOT NULL,
-                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                );
-                INSERT OR IGNORE INTO chat_threads_migrated SELECT * FROM chat_threads;
-                DROP TABLE chat_threads;
-                ALTER TABLE chat_threads_migrated RENAME TO chat_threads;
-                """
-            )
-
+        connection.execute("PRAGMA journal_mode = WAL")
         connection.executescript(
             """
             -- Chat threads keyed strictly by module_id
@@ -296,7 +328,11 @@ def init_db() -> None:
         connection.close()
 
 
-init_db()
+def validate_thread_id(thread_id: str) -> str:
+    cleaned = thread_id.strip()
+    if not THREAD_ID_RE.fullmatch(cleaned):
+        raise HTTPException(status_code=422, detail="Invalid thread_id.")
+    return cleaned
 
 
 def validate_module_id(module_id: str) -> str:
@@ -555,24 +591,50 @@ def save_chat_turn(module_id: str, user_msg: str, assistant_msg: str) -> tuple[i
 
 def fetch_module_records_slice(module_id: str) -> dict:
     """Load ONLY the active module's domain records to prevent cross-module injection."""
+    if module_id == "budget":
+        month = date.today().strftime("%Y-%m")
+        summary = budget_summary(month)
+        if not summary["has_data"]:
+            return {}
+        return {
+            f"Summary for {month}": [
+                f"Total Income: ₹{summary['total_income']:,.2f}",
+                f"Total Expenses: ₹{summary['total_expenses']:,.2f}",
+                f"Remaining Balance: ₹{summary['remaining_balance']:,.2f}",
+            ],
+            "Expense Categories": [
+                f"{c['category']}: ₹{c['total']:,.2f}" for c in summary["expense_by_category"]
+            ],
+        }
+    if module_id == "behaviour":
+        today_str = date.today().isoformat()
+        summary = get_productivity_summary_dict(today_str)
+        if not summary["has_data"]:
+            return {}
+        return {
+            f"Today's Activity ({today_str})": [
+                f"Total Hours: {summary['total_hours']}h ({summary['total_minutes']} mins)",
+                f"Tasks Completed: {summary['tasks_completed']}",
+            ],
+            "Activity Breakdown": [
+                f"{a['activity']} ({a['category']}): {round(a['minutes']/60, 2)}h" for a in summary["activities"]
+            ],
+        }
+    if module_id == "overview":
+        metrics = get_overview_metrics_dict()
+        return {
+            "Executive Snapshot": [
+                f"Monthly Net Balance: ₹{metrics['monthly_balance']:,.2f}",
+                f"Pending Assignments: {metrics['pending_assignments']}",
+                f"Upcoming Events: {metrics['upcoming_events']}",
+                f"Today's Recovery Check-ins: {metrics['today_recovery_checkins']}",
+                f"Today's Focus Hours: {metrics['today_focus_hours']}h",
+            ]
+        }
+
     connection = db()
     try:
-        if module_id == "budget":
-            month = date.today().strftime("%Y-%m")
-            summary = budget_summary(month)
-            if not summary["has_data"]:
-                return {}
-            return {
-                f"Summary for {month}": [
-                    f"Total Income: ₹{summary['total_income']:,.2f}",
-                    f"Total Expenses: ₹{summary['total_expenses']:,.2f}",
-                    f"Remaining Balance: ₹{summary['remaining_balance']:,.2f}",
-                ],
-                "Expense Categories": [
-                    f"{c['category']}: ₹{c['total']:,.2f}" for c in summary["expense_by_category"]
-                ],
-            }
-        elif module_id in ("assignments", "academics"):
+        if module_id in ("assignments", "academics"):
             rows = connection.execute(
                 "SELECT title, subject, due_date, priority, status FROM assignments WHERE status != 'completed' ORDER BY due_date IS NULL, due_date ASC LIMIT 15"
             ).fetchall()
@@ -609,31 +671,6 @@ def fetch_module_records_slice(module_id: str) -> dict:
                     for r in rows
                 ]
             }
-        elif module_id == "behaviour":
-            today_str = date.today().isoformat()
-            summary = get_productivity_summary_dict(today_str)
-            if not summary["has_data"]:
-                return {}
-            return {
-                f"Today's Activity ({today_str})": [
-                    f"Total Hours: {summary['total_hours']}h ({summary['total_minutes']} mins)",
-                    f"Tasks Completed: {summary['tasks_completed']}",
-                ],
-                "Activity Breakdown": [
-                    f"{a['activity']} ({a['category']}): {round(a['minutes']/60, 2)}h" for a in summary["activities"]
-                ],
-            }
-        elif module_id == "overview":
-            metrics = get_overview_metrics_dict()
-            return {
-                "Executive Snapshot": [
-                    f"Monthly Net Balance: ₹{metrics['monthly_balance']:,.2f}",
-                    f"Pending Assignments: {metrics['pending_assignments']}",
-                    f"Upcoming Events: {metrics['upcoming_events']}",
-                    f"Today's Recovery Check-ins: {metrics['today_recovery_checkins']}",
-                    f"Today's Focus Hours: {metrics['today_focus_hours']}h",
-                ]
-            }
         elif module_id == "assistant":
             # Assistant module has its own clean private memory; can optionally include saved profile name
             name_row = connection.execute("SELECT value FROM preferences WHERE key='name'").fetchone()
@@ -654,7 +691,7 @@ def is_record_query(module_id: str, message: str) -> bool:
             "show my budget", "show budget", "monthly expenses", "my expenses",
             "my income", "list transactions", "show transactions",
             "how much have i spent", "how much did i spend", "spending summary",
-            "budget records", "what is my balance", "balance",
+            "budget records", "what is my balance", "remaining balance", "my balance",
         ),
         "events": (
             "show all events", "show my events", "show events", "list events",
@@ -948,7 +985,7 @@ async def execute_isolated_chat(module_id: str, message: str) -> dict:
             reply, keep = scrub(raw_reply)
     except httpx.TimeoutException:
         raise HTTPException(status_code=504, detail=f"Local AI timed out for module '{mod_id}'. Please retry.")
-    except httpx.HTTPError as exc:
+    except httpx.HTTPError:
         raise HTTPException(status_code=503, detail="The local AI service is offline or unreachable.")
 
     created_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
@@ -1045,7 +1082,7 @@ async def stream_isolated_chat(module_id: str, message: str):
         yield "data: " + json.dumps({"error": f"Local AI timed out for '{mod_id}'. Please retry."}) + "\n\n"
         yield "data: [DONE]\n\n"
         return
-    except httpx.HTTPError as exc:
+    except httpx.HTTPError:
         yield "data: " + json.dumps({"error": "The local AI service is offline or unreachable."}) + "\n\n"
         yield "data: [DONE]\n\n"
         return
@@ -1072,18 +1109,19 @@ async def chat_module(payload: ChatRequest, module_id: str = FastPath(...)):
     return await execute_isolated_chat(module_id, payload.message)
 
 
+SSE_HEADERS = {
+    "Cache-Control": "no-cache, no-store",
+    "X-Accel-Buffering": "no",
+}
+
+
 # SSE streaming endpoint: POST /chat/{module_id}/stream
 @app.post("/chat/{module_id}/stream")
 async def chat_module_stream(payload: ChatRequest, module_id: str = FastPath(...)):
     return StreamingResponse(
         stream_isolated_chat(module_id, payload.message),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-            "Connection": "keep-alive",
-            "Transfer-Encoding": "chunked",
-        },
+        headers=SSE_HEADERS,
     )
 
 
@@ -1094,15 +1132,11 @@ async def api_thread_stream(
     module_id: str,
     thread_id: str = "main",
 ):
+    validate_thread_id(thread_id)
     return StreamingResponse(
         stream_isolated_chat(module_id, payload.message),
         media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-            "Connection": "keep-alive",
-            "Transfer-Encoding": "chunked",
-        },
+        headers=SSE_HEADERS,
     )
 
 
@@ -1110,9 +1144,21 @@ async def api_thread_stream(
 # WebSocket Real-Time Chat & Streaming Endpoints
 # ============================================================
 
+def _is_origin_allowed(origin: str | None) -> bool:
+    if not origin:
+        return True
+    cleaned = origin.strip().rstrip("/")
+    return cleaned in {o.rstrip("/") for o in ALLOWED_ORIGINS}
+
+
 @app.websocket("/ws")
 @app.websocket("/ws/{module_id}")
 async def websocket_chat_endpoint(websocket: WebSocket, module_id: str = "overview"):
+    origin = websocket.headers.get("origin")
+    if origin and not _is_origin_allowed(origin):
+        await websocket.close(code=4403, reason="Origin not allowed.")
+        return
+
     configured_token = os.environ.get("JARVIS_API_TOKEN", "").strip()
     authorization = websocket.headers.get("authorization", "")
     provided_token = authorization.removeprefix("Bearer ").strip()
@@ -1124,29 +1170,50 @@ async def websocket_chat_endpoint(websocket: WebSocket, module_id: str = "overvi
         await websocket.close(code=4401, reason="A valid JARVIS access key is required.")
         return
 
+    try:
+        safe_default_module = validate_module_id(module_id)
+    except HTTPException:
+        await websocket.close(code=4400, reason="Invalid module_id.")
+        return
+
     await websocket.accept()
     client_host = websocket.client.host if websocket.client else "unknown"
-    print(f"[{datetime.now().strftime('%H:%M:%S')}] [WS] Client {client_host} connected (module: {module_id})", flush=True)
     try:
         await websocket.send_json({
             "type": "connected",
             "status": "online",
-            "module_id": module_id,
+            "module_id": safe_default_module,
             "assistant": APP_NAME,
         })
         while True:
             raw_text = await websocket.receive_text()
+            if len(raw_text.encode("utf-8")) > MAX_REQUEST_BYTES:
+                await websocket.send_json({"type": "error", "error": "Payload is too large."})
+                continue
             try:
                 data = json.loads(raw_text)
-            except Exception:
+            except json.JSONDecodeError:
                 data = {"message": raw_text}
+
+            if not isinstance(data, dict):
+                await websocket.send_json({"type": "error", "error": "Expected a JSON object payload."})
+                continue
 
             msg_type = data.get("type", "chat")
             if msg_type == "ping":
                 await websocket.send_json({"type": "pong"})
                 continue
 
-            target_module = data.get("module_id", module_id)
+            raw_target_module = data.get("module_id", safe_default_module)
+            if not isinstance(raw_target_module, str):
+                await websocket.send_json({"type": "error", "error": "module_id must be a string."})
+                continue
+            try:
+                target_module = validate_module_id(raw_target_module)
+            except HTTPException as exc:
+                await websocket.send_json({"type": "error", "error": str(exc.detail)})
+                continue
+
             user_msg = data.get("message", "")
             if not isinstance(user_msg, str) or not user_msg.strip():
                 await websocket.send_json({"type": "error", "error": "Message cannot be empty."})
@@ -1164,18 +1231,19 @@ async def websocket_chat_endpoint(websocket: WebSocket, module_id: str = "overvi
                     else:
                         try:
                             parsed = json.loads(body)
-                            if "delta" in parsed:
-                                await websocket.send_json({"type": "delta", "token": parsed["delta"]})
-                            elif "done" in parsed:
-                                await websocket.send_json({"type": "meta", **parsed})
-                            elif "error" in parsed:
-                                await websocket.send_json({"type": "error", "error": parsed["error"]})
-                        except Exception:
-                            pass
+                        except json.JSONDecodeError:
+                            continue
+                        if "delta" in parsed:
+                            await websocket.send_json({"type": "delta", "token": parsed["delta"]})
+                        elif "done" in parsed:
+                            await websocket.send_json({"type": "meta", **parsed})
+                        elif "error" in parsed:
+                            await websocket.send_json({"type": "error", "error": parsed["error"]})
     except WebSocketDisconnect:
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] [WS] Client {client_host} disconnected", flush=True)
-    except Exception as exc:
-        print(f"[{datetime.now().strftime('%H:%M:%S')}] [WS-ERROR] {client_host}: {exc}", flush=True)
+        return
+    except Exception:
+        await websocket.close(code=1011, reason="Internal server error.")
+        return
 
 
 def fetch_module_chat_messages(module_id: str, limit: int = 100) -> dict:
@@ -1226,17 +1294,20 @@ def reset_module_chat(module_id: str = FastPath(...)):
 
 # RESTful /api/modules/{apiId}/threads/{threadId}/... endpoints
 @app.get("/api/modules/{module_id}/threads/{thread_id}/messages")
-def get_thread_messages(module_id: str, thread_id: str = "main", limit: int = 100):
+def get_thread_messages(module_id: str, thread_id: str = "main", limit: int = Query(default=100, ge=1, le=500)):
+    validate_thread_id(thread_id)
     return fetch_module_chat_messages(module_id=module_id, limit=limit)
 
 
 @app.post("/api/modules/{module_id}/threads/{thread_id}/chat")
 async def post_thread_chat(payload: ChatRequest, module_id: str, thread_id: str = "main"):
+    validate_thread_id(thread_id)
     return await execute_isolated_chat(module_id, payload.message)
 
 
 @app.delete("/api/modules/{module_id}/threads/{thread_id}")
 def delete_thread(module_id: str, thread_id: str = "main"):
+    validate_thread_id(thread_id)
     return do_reset_module_chat(module_id=module_id)
 
 
@@ -1375,7 +1446,7 @@ def create_budget_transaction(payload: BudgetCreate):
 
 
 @app.delete("/budget/transactions/{transaction_id}")
-def delete_budget_transaction(transaction_id: int):
+def delete_budget_transaction(transaction_id: int = FastPath(..., gt=0)):
     connection = db()
     try:
         cursor = connection.execute("DELETE FROM budget_transactions WHERE id=?", (transaction_id,))
@@ -1405,11 +1476,13 @@ def create_event(payload: EventCreate):
     title = payload.title.strip()
     if not title:
         raise HTTPException(status_code=422, detail="Event title cannot be blank.")
+    event_time = payload.event_time.strip() if payload.event_time else None
+    event_time = event_time or None
     connection = db()
     try:
         cursor = connection.execute(
             "INSERT INTO events(title, event_date, event_time, details) VALUES(?, ?, ?, ?)",
-            (title, date_value(payload.event_date), payload.event_time,
+            (title, date_value(payload.event_date), event_time,
              payload.details.strip() if payload.details else None),
         )
         connection.commit()
@@ -1420,7 +1493,7 @@ def create_event(payload: EventCreate):
 
 
 @app.delete("/events/{event_id}")
-def delete_event(event_id: int):
+def delete_event(event_id: int = FastPath(..., gt=0)):
     connection = db()
     try:
         cursor = connection.execute("DELETE FROM events WHERE id=?", (event_id,))
@@ -1476,7 +1549,7 @@ def create_assignment(payload: AssignmentCreate):
 
 
 @app.patch("/assignments/{assignment_id}")
-def update_assignment(assignment_id: int, payload: AssignmentUpdate):
+def update_assignment(payload: AssignmentUpdate, assignment_id: int = FastPath(..., gt=0)):
     connection = db()
     try:
         cursor = connection.execute(
@@ -1493,7 +1566,7 @@ def update_assignment(assignment_id: int, payload: AssignmentUpdate):
 
 
 @app.delete("/assignments/{assignment_id}")
-def delete_assignment(assignment_id: int):
+def delete_assignment(assignment_id: int = FastPath(..., gt=0)):
     connection = db()
     try:
         cursor = connection.execute("DELETE FROM assignments WHERE id=?", (assignment_id,))
@@ -1552,7 +1625,7 @@ def create_activity_log(payload: ActivityCreate):
 
 
 @app.delete("/activity-logs/{log_id}")
-def delete_activity_log(log_id: int):
+def delete_activity_log(log_id: int = FastPath(..., gt=0)):
     connection = db()
     try:
         cursor = connection.execute("DELETE FROM activity_logs WHERE id=?", (log_id,))
@@ -1605,7 +1678,7 @@ def create_recovery_log(payload: RecoveryCreate):
 
 
 @app.delete("/recovery/logs/{log_id}")
-def delete_recovery_log(log_id: int):
+def delete_recovery_log(log_id: int = FastPath(..., gt=0)):
     connection = db()
     try:
         cursor = connection.execute("DELETE FROM recovery_logs WHERE id=?", (log_id,))

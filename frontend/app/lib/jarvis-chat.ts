@@ -43,6 +43,14 @@ function normalizeApiUrl(value: string): string {
   return url.toString().replace(/\/+$/, "");
 }
 
+function safeNormalizeApiUrl(value: string): string | null {
+  try {
+    return normalizeApiUrl(value);
+  } catch {
+    return null;
+  }
+}
+
 export function getApiBase(): string {
   const envUrl =
     process.env.NEXT_PUBLIC_API_URL ||
@@ -62,13 +70,15 @@ export function getApiBase(): string {
     // The browser URL is unavailable; continue with configured fallbacks.
   }
   if (queryApi?.trim()) {
-    const cleanUrl = normalizeApiUrl(queryApi);
-    try {
-      localStorage.setItem("jarvis_api_url", cleanUrl);
-    } catch {
-      // The URL remains usable for this page even when storage is disabled.
+    const cleanUrl = safeNormalizeApiUrl(queryApi);
+    if (cleanUrl) {
+      try {
+        localStorage.setItem("jarvis_api_url", cleanUrl);
+      } catch {
+        // The URL remains usable for this page even when storage is disabled.
+      }
+      return cleanUrl;
     }
-    return cleanUrl;
   }
 
   // Check silently stored localStorage URL
@@ -78,11 +88,20 @@ export function getApiBase(): string {
   } catch {
     // Continue to the configured URL if storage is disabled.
   }
-  if (storedUrl?.trim()) return normalizeApiUrl(storedUrl);
+  if (storedUrl?.trim()) {
+    const cleanStored = safeNormalizeApiUrl(storedUrl);
+    if (cleanStored) return cleanStored;
+    try {
+      localStorage.removeItem("jarvis_api_url");
+    } catch {
+      // Ignore storage errors.
+    }
+  }
 
   // Build-time env URL fallback
   if (envUrl && envUrl.trim()) {
-    return normalizeApiUrl(envUrl);
+    const cleanEnv = safeNormalizeApiUrl(envUrl);
+    if (cleanEnv) return cleanEnv;
   }
 
   // Dynamic hostname resolution for local development & Wi-Fi LAN
@@ -108,27 +127,13 @@ export function getWsBase(): string {
 }
 
 export function getBackendUrls() {
-  if (typeof window !== "undefined") {
-    const params = new URLSearchParams(window.location.search);
-    const apiParam = params.get("api");
-    if (apiParam) {
-      const cleanUrl = apiParam.replace(/\/$/, "");
-      localStorage.setItem("jarvis_api_url", cleanUrl);
-    }
-    const saved = localStorage.getItem("jarvis_api_url");
-    if (saved) {
-      return {
-        httpUrl: saved,
-        wsUrl: saved.replace(/^https:/, "wss:").replace(/^http:/, "ws:"),
-      };
-    }
-    const host = window.location.hostname;
-    return {
-      httpUrl: `http://${host}:8000`,
-      wsUrl: `ws://${host}:8000`,
-    };
-  }
-  return { httpUrl: "http://localhost:8000", wsUrl: "ws://localhost:8000" };
+  const base = getApiBase();
+  const origin =
+    base || (typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8000");
+  return {
+    httpUrl: origin,
+    wsUrl: origin.replace(/^https:/, "wss:").replace(/^http:/, "ws:"),
+  };
 }
 
 const THREAD = "main";
@@ -210,14 +215,18 @@ export async function sendTurn(
       if (caught instanceof TypeError) return await fallbackPost();
       throw caught;
     }
-    if (!response.ok) throw await responseError(response);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw await responseError(response);
+    }
     if (!response.body) return await fallbackPost();
 
     let accumulated = "";
-    let finalId = `m-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    let finalId = newId("m");
     let finalCreatedAt = new Date().toISOString();
     let buffer = "";
     let receivedDone = false;
+    let receivedMetaDone = false;
     const decoder = new TextDecoder();
     reader = response.body.getReader();
 
@@ -247,6 +256,7 @@ export async function sendTurn(
         onDelta?.(chunk.delta);
       }
       if (chunk.done) {
+        receivedMetaDone = true;
         if (chunk.id) finalId = String(chunk.id);
         if (chunk.created_at) finalCreatedAt = toIso(chunk.created_at);
       }
@@ -265,7 +275,7 @@ export async function sendTurn(
       }
       if (done) {
         if (buffer.trim()) receivedDone = processEvent(buffer);
-        if (!receivedDone) {
+        if (!receivedDone && !receivedMetaDone) {
           throw new Error("The connection stopped before JARVIS finished replying. Please retry.");
         }
         break;
@@ -297,15 +307,18 @@ export async function checkHealth(): Promise<void> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3500);
   try {
-    const directUrl = `${getApiBase()}/health`;
+    const base = getApiBase();
+    const directUrl = `${base}/health`;
     try {
-      const response = await fetch(directUrl, { signal: controller.signal });
+      const response = await fetch(directUrl, { signal: controller.signal, cache: "no-store" });
       if (response.ok) return;
     } catch {
-      // Direct call failed, fallback to Next.js proxy rewrite
+      // Direct call failed, fallback to Next.js proxy rewrite when distinct
     }
-    const proxyResponse = await fetch("/health", { signal: controller.signal });
-    if (proxyResponse.ok) return;
+    if (directUrl !== "/health") {
+      const proxyResponse = await fetch("/health", { signal: controller.signal, cache: "no-store" });
+      if (proxyResponse.ok) return;
+    }
     throw new Error("Health check failed");
   } finally {
     clearTimeout(timer);
@@ -313,6 +326,15 @@ export async function checkHealth(): Promise<void> {
 }
 
 /* ---------- plumbing (no need to touch) ---------- */
+let idSeq = 0;
+function newId(prefix: string): string {
+  idSeq += 1;
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${idSeq}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 type RawMessage = {
   id?: string | number;
   role?: string;
@@ -325,7 +347,8 @@ type RawMessage = {
 };
 
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
-  const directUrl = `${getApiBase()}${path}`;
+  const base = getApiBase();
+  const directUrl = `${base}${path}`;
   let response: Response;
   try {
     response = await authorizedFetch(directUrl, {
@@ -333,7 +356,7 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
       headers: { "Content-Type": "application/json", ...init?.headers },
     });
   } catch (caught) {
-    if (!(caught instanceof TypeError)) throw caught;
+    if (!(caught instanceof TypeError) || directUrl === path) throw caught;
     // If direct connection fails, fall back to Next.js proxy rewrite
     response = await authorizedFetch(path, {
       ...init,
@@ -405,13 +428,13 @@ export function useModuleChat(moduleId: ModuleId, active: boolean) {
       // Immediately show the user bubble.
       setMessages((previous) => [
         ...previous,
-        { id: `local-${Date.now()}`, role: "user", content: message, createdAt: new Date().toISOString() },
+        { id: newId("local"), role: "user", content: message, createdAt: new Date().toISOString() },
       ]);
       setDraft("");
       setLoading(true);
 
       // Insert an empty assistant bubble that we'll fill token-by-token.
-      const streamId = `stream-${Date.now()}`;
+      const streamId = newId("stream");
       setMessages((previous) => [
         ...previous,
         { id: streamId, role: "assistant", content: "", createdAt: new Date().toISOString() },

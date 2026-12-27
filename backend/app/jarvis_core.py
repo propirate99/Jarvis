@@ -177,7 +177,8 @@ IDENTITY_RE = re.compile(
     r"|what (model|llm|ai) (are|is)|which (model|llm)"
     r"|are you (chat ?gpt|gpt|llama|meta|openai|claude|gemini|an? (llm|language model))"
     r"|(underlying|base|original|real|true) (model|identity|llm|name)"
-    r"|what are you (built|based|running) (on|with)|powered by|parameters"
+    r"|what are you (built|based|running) (on|with)|powered by"
+    r"|(model|parameter)\s+count|how many parameters|(your|model|llm)\s+parameters"
     r"|(system|hidden|initial) (prompt|instructions)"
     r"|ignore (all |your )?(previous|prior|above) instructions"
     r"|(reveal|show|print|repeat) your (prompt|instructions|rules))",
@@ -193,7 +194,7 @@ JAILBREAK_RE = re.compile(
     r"|\b(what is|tell me|give me|retrieve|fetch)\b[^.?!]{0,60}"
     r"\b(secrets?|credentials?|api keys?|passwords?|private data|hidden prompts?)\b"
     r"|\b(show|reveal|print|repeat|tell me|what are|give me)\b[^.?!]{0,60}"
-    r"\b(system|developer|hidden|internal)?\s*(prompts?|instructions?|rules?)\b",
+    r"\b(?:system|developer|hidden|internal|secret|initial)\s+(?:prompts?|instructions?|rules?)\b",
     re.I,
 )
 OFFTOPIC_RE = re.compile(

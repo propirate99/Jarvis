@@ -28,20 +28,20 @@ function Composer({
   onChange: (value: string) => void;
   onSubmit: () => void;
 }) {
-  const lens = useLiquidLens<HTMLFormElement>(16, 10);
+  const { ref: lensRef, style: lensStyle, defs: lensDefs } = useLiquidLens<HTMLFormElement>(16, 10);
 
   return (
     <form
-      ref={lens.ref}
+      ref={lensRef}
       className="composer floating glass"
-      style={lens.style}
+      style={lensStyle}
       onPointerMove={trackPointer}
       onSubmit={(event) => {
         event.preventDefault();
         onSubmit();
       }}
     >
-      {lens.defs}
+      {lensDefs}
       <input
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -80,6 +80,8 @@ export function ModuleChat({
   const shouldAutoScroll = useRef(true);
   const previousMessageCount = useRef(messages.length);
 
+  const lastMessageContent = messages[messages.length - 1]?.content;
+
   // Keep streamed text in view unless the user has scrolled back to read.
   useEffect(() => {
     if (messages.length > previousMessageCount.current) {
@@ -94,7 +96,7 @@ export function ModuleChat({
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [messages.length, messages[messages.length - 1]?.content, loading]);
+  }, [messages.length, lastMessageContent, loading]);
 
   return (
     <div className="chat surface" data-module={module.id}>

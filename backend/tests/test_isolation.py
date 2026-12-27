@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import sys
 import os
+import tempfile
 from unittest.mock import AsyncMock, patch
 from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_DIR))
 
+_TMP_DIR = tempfile.TemporaryDirectory(prefix="jarvis-isolation-test-")
+os.environ["JARVIS_DB_PATH"] = str(Path(_TMP_DIR.name) / "jarvis.db")
 TEST_API_TOKEN = "test-only-jarvis-access-token-at-least-32-chars"
 os.environ["JARVIS_API_TOKEN"] = TEST_API_TOKEN
 
@@ -16,6 +19,7 @@ from app.main import app, db, init_db, save_chat_turn
 from app.jarvis_core import SECURITY_REPLY, precheck, scrub
 
 client = TestClient(app, headers={"Authorization": f"Bearer {os.environ['JARVIS_API_TOKEN']}"})
+init_db()
 
 def test_database_tables():
     print("Testing SQLite schema...")

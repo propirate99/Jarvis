@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface InstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -13,6 +13,25 @@ export function InstallAppButton() {
   const [showHelp, setShowHelp] = useState(false);
   const [isIOS, setIsIOS] = useState(false);
   const [promptFailed, setPromptFailed] = useState(false);
+  const helpRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showHelp) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setShowHelp(false);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (helpRef.current && !helpRef.current.contains(event.target as Node)) {
+        setShowHelp(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [showHelp]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -66,7 +85,7 @@ export function InstallAppButton() {
         Install
       </button>
       {showHelp && (
-        <div className="install-help" role="dialog" aria-label="Install JARVIS">
+        <div ref={helpRef} className="install-help" role="dialog" aria-label="Install JARVIS">
           <button type="button" className="install-help-close" onClick={() => setShowHelp(false)} aria-label="Close install instructions">
             ×
           </button>

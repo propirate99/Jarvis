@@ -89,8 +89,9 @@ export default function Home() {
   const [backendStatus, setBackendStatus] = useState<"checking" | "online" | "offline">("checking");
   const [currentDate, setCurrentDate] = useState("");
 
-  const sidebarLens = useLiquidLens<HTMLElement>(22, 14);
-  const topbarLens = useLiquidLens<HTMLElement>(18, 10);
+  const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+  const { ref: sidebarRef, style: sidebarStyle, defs: sidebarDefs } = useLiquidLens<HTMLElement>(22, 14);
+  const { ref: topbarRef, style: topbarStyle, defs: topbarDefs } = useLiquidLens<HTMLElement>(18, 10);
 
   // Read the current date only in the browser. Next.js prerenders Client
   // Components on the server, so Date must not be read during render.
@@ -162,10 +163,10 @@ export default function Home() {
       </div>
 
       {/* Glass: navigation (sidebar on desktop, floating dock on phones) */}
-      <aside ref={sidebarLens.ref} className="sidebar glass" style={sidebarLens.style} onPointerMove={trackPointer}>
-        {sidebarLens.defs}
+      <aside ref={sidebarRef} className="sidebar glass" style={sidebarStyle} onPointerMove={trackPointer}>
+        {sidebarDefs}
         <button type="button" className="brand" onClick={() => open("overview")} aria-label="JARVIS overview">
-          <span className="brand-mark"><Image src="/app-logo.png" alt="" width={42} height={42} /></span>
+          <span className="brand-mark"><Image src={`${basePath}/app-logo.png`} alt="" width={42} height={42} /></span>
           <span className="brand-name">JARVIS</span>
         </button>
         <nav className="nav" aria-label="Main navigation" style={{ "--i": activeIndex, "--n": MODULES.length } as CSSProperties}>
@@ -189,8 +190,8 @@ export default function Home() {
 
       <div className="main">
         {/* Glass: top bar that page content scrolls underneath */}
-        <header ref={topbarLens.ref} className="topbar glass" style={topbarLens.style} onPointerMove={trackPointer}>
-          {topbarLens.defs}
+        <header ref={topbarRef} className="topbar glass" style={topbarStyle} onPointerMove={trackPointer}>
+          {topbarDefs}
           <div className="topbar-left">
             <span className="topbar-title">{MODULES[activeIndex].label}</span>
             <span className="topbar-date">{currentDate || "Your workspace"}</span>
