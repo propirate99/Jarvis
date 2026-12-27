@@ -19,6 +19,7 @@ sys.path.insert(0, str(BACKEND_DIR))
 _TMP_DIR = tempfile.TemporaryDirectory(prefix="jarvis-auth-test-")
 _TMP_DB = Path(_TMP_DIR.name) / "jarvis.db"
 os.environ["JARVIS_DB_PATH"] = str(_TMP_DB)
+os.environ["JARVIS_SKIP_DOTENV"] = "1"
 os.environ["JARVIS_AUTH_RATE_LIMIT"] = "500"
 os.environ["JARVIS_CHAT_RATE_LIMIT"] = "500"
 os.environ["JARVIS_ENV"] = "development"
@@ -270,6 +271,32 @@ def test_sqli_xss_and_audit_log_hygiene():
         raw_conn.close()
 
 
+def test_id_and_password_only_auth_for_all_users():
+    _reset_limits()
+    c = TestClient(m.app)
+    # Invalid IDs rejected
+    assert c.post("/auth/signup", json={"user_id": "ab", "password": "StrongPassword!1"}).status_code == 422
+    assert c.post("/auth/signup", json={"user_id": "bad id!", "password": "StrongPassword!1"}).status_code == 422
+    assert c.post("/auth/signup", json={"user_id": "x@id.jarvis.local", "password": "StrongPassword!1"}).status_code == 422
+
+    # Valid ID-only signup (no email, no display_name required!)
+    res = c.post("/auth/signup", json={"user_id": "Punith_99", "password": "StrongPassword!1"})
+    assert res.status_code == 201, res.text
+    user = res.json()["user"]
+    assert user["username"] == "punith_99"
+    assert user["display_name"] == "punith_99"
+    # Duplicate ID rejected (case-insensitive)
+    assert c.post("/auth/signup", json={"user_id": "punith_99", "password": "StrongPassword!1"}).status_code == 409
+
+    # Login with plain ID + password works (case-insensitive)
+    c2 = TestClient(m.app)
+    login_res = c2.post("/auth/login", json={"user_id": "PUNITH_99", "password": "StrongPassword!1"})
+    assert login_res.status_code == 200, login_res.text
+    assert login_res.json()["user"]["username"] == "punith_99"
+    # Wrong password rejected
+    assert c2.post("/auth/login", json={"user_id": "punith_99", "password": "WrongPassword!9"}).status_code == 401
+
+
 def test_lossless_legacy_db_migration():
     backup = ROOT_DIR / "data" / "backups" / "jarvis-baseline-2026-12-27.db"
     if not backup.exists():
@@ -284,8 +311,11 @@ def test_lossless_legacy_db_migration():
         m.DB_PATH = mig_db
         applied = m.init_db()
         assert "001_multiuser_auth" in applied
+        assert "002_user_id_login" in applied
         conn = sqlite3.connect(mig_db)
         try:
+            owner_username = conn.execute("SELECT username FROM users WHERE id = ?", (LEGACY_USER_ID,)).fetchone()[0]
+            assert owner_username == "owner"
             msgs = conn.execute("SELECT COUNT(*) FROM chat_messages WHERE user_id = ?", (LEGACY_USER_ID,)).fetchone()[0]
             threads = conn.execute("SELECT COUNT(*) FROM chat_threads WHERE user_id = ?", (LEGACY_USER_ID,)).fetchone()[0]
             recs = conn.execute("SELECT COUNT(*) FROM recovery_logs WHERE user_id = ?", (LEGACY_USER_ID,)).fetchone()[0]

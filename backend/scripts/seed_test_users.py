@@ -20,8 +20,8 @@ from app.main import DATA_DIR, db, init_db
 from app.migrations import seed_user_threads
 
 TEST_USERS = [
-    ("alice@jarvis.local", "Alice Tester", "AliceJarvis!2026"),
-    ("bob@jarvis.local", "Bob Tester", "BobJarvis!2026"),
+    ("alice", "alice@id.jarvis.local", "Alice Tester", "AliceJarvis!2026"),
+    ("bob", "bob@id.jarvis.local", "Bob Tester", "BobJarvis!2026"),
 ]
 
 
@@ -31,17 +31,17 @@ def seed() -> None:
     init_db()
     conn = db()
     try:
-        for email, name, password in TEST_USERS:
-            existing = conn.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone()
+        for username, email, name, password in TEST_USERS:
+            existing = conn.execute("SELECT id FROM users WHERE username = ? OR email = ?", (username, email)).fetchone()
             if existing:
                 uid = existing["id"]
             else:
                 uid = secrets.token_urlsafe(12)
                 now = fmt_dt(utc_now())
                 conn.execute(
-                    """INSERT INTO users(id, email, password_hash, display_name, email_verified, role, created_at, updated_at)
-                       VALUES (?, ?, ?, ?, 1, 'user', ?, ?)""",
-                    (uid, email, hash_password(password), name, now, now),
+                    """INSERT INTO users(id, username, email, password_hash, display_name, email_verified, role, created_at, updated_at)
+                       VALUES (?, ?, ?, ?, ?, 1, 'user', ?, ?)""",
+                    (uid, username, email, hash_password(password), name, now, now),
                 )
             seed_user_threads(conn, uid)
             # Sample isolated records (idempotent by checking count)
@@ -60,7 +60,7 @@ def seed() -> None:
                     (uid, encrypt_field(f"{name} private trigger", DATA_DIR), encrypt_field(f"{name} reflection", DATA_DIR)),
                 )
         conn.commit()
-        print("Seeded test users: alice@jarvis.local, bob@jarvis.local")
+        print("Seeded test users (User IDs): alice, bob")
     finally:
         conn.close()
 
