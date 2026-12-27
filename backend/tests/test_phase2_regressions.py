@@ -131,9 +131,10 @@ def test_bug14_guard_false_positives_fixed():
 
 def test_bug02_rate_limiter_prunes_without_clearing_active():
     m._request_counts.clear()
-    for i in range(10_005):
-        m._request_counts[f"198.51.100.{i}"] = (0.0, 5)
     now = m.time.monotonic()
+    stale_ts = now - m.RATE_LIMIT_WINDOW_SECONDS - 5.0
+    for i in range(10_005):
+        m._request_counts[f"198.51.100.{i}"] = (stale_ts, 5)
     m._request_counts["203.0.113.10"] = (now, 119)
     m._prune_rate_limits(now)
     assert "203.0.113.10" in m._request_counts
