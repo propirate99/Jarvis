@@ -187,7 +187,8 @@ export async function fetchHistory(moduleId: ModuleId): Promise<ChatMessage[]> {
 export async function sendTurn(
   moduleId: ModuleId,
   message: string,
-  onDelta?: (token: string) => void
+  onDelta?: (token: string) => void,
+  onReplace?: (text: string) => void
 ): Promise<ChatMessage> {
   const streamPath = `${threadPath(moduleId)}/stream`;
   const directUrl = `${getApiBase()}${streamPath}`;
@@ -240,6 +241,7 @@ export async function sendTurn(
       if (data === "[DONE]") return true;
       let chunk: {
         delta?: string;
+        replace?: string;
         done?: boolean;
         id?: number;
         created_at?: string;
@@ -251,7 +253,10 @@ export async function sendTurn(
         return false;
       }
       if (chunk.error) throw new Error(chunk.error);
-      if (chunk.delta) {
+      if (typeof chunk.replace === "string") {
+        accumulated = chunk.replace;
+        onReplace?.(chunk.replace);
+      } else if (chunk.delta) {
         accumulated += chunk.delta;
         onDelta?.(chunk.delta);
       }
@@ -441,14 +446,25 @@ export function useModuleChat(moduleId: ModuleId, active: boolean) {
       ]);
 
       try {
-        const reply = await sendTurn(moduleId, message, (token) => {
-          // Append each streamed token to the placeholder bubble.
-          setMessages((previous) =>
-            previous.map((msg) =>
-              msg.id === streamId ? { ...msg, content: msg.content + token } : msg
-            )
-          );
-        });
+        const reply = await sendTurn(
+          moduleId,
+          message,
+          (token) => {
+            // Append each streamed token to the placeholder bubble.
+            setMessages((previous) =>
+              previous.map((msg) =>
+                msg.id === streamId ? { ...msg, content: msg.content + token } : msg
+              )
+            );
+          },
+          (replaced) => {
+            setMessages((previous) =>
+              previous.map((msg) =>
+                msg.id === streamId ? { ...msg, content: replaced } : msg
+              )
+            );
+          }
+        );
 
         // Replace the stream placeholder with the finalised message (correct id/timestamp).
         setMessages((previous) =>

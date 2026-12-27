@@ -16,14 +16,17 @@ import time
 import httpx
 from fastapi import FastAPI, HTTPException, Path as FastPath, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.jarvis_core import (
     ALLOWED_MODULES,
     MODULE_SYSTEM_PROMPTS,
+    SECURITY_REPLY,
     SECURITY_SYSTEM_RULES,
     format_module_records,
+    is_safe_prefix_for_stream,
     precheck,
     sanitize_user_text,
     scrub,
@@ -34,8 +37,11 @@ from app.jarvis_core import (
 # ============================================================
 
 APP_NAME = "JARVIS"
-MODEL = "llama3.2:1b"
-OLLAMA_CHAT_URL = "http://127.0.0.1:11434/api/chat"
+MODEL = os.environ.get("OLLAMA_MODEL", "llama3.2:1b").strip() or "llama3.2:1b"
+OLLAMA_CHAT_URL = os.environ.get("OLLAMA_CHAT_URL", "http://127.0.0.1:11434/api/chat").strip()
+OLLAMA_KEEP_ALIVE = os.environ.get("OLLAMA_KEEP_ALIVE", "30m").strip() or "30m"
+HISTORY_TURN_LIMIT = 8
+STREAM_LOOKAHEAD_CHARS = int(os.environ.get("JARVIS_STREAM_LOOKAHEAD_CHARS", "64"))
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = PROJECT_ROOT / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -57,10 +63,43 @@ if _jarvis_web_origin:
             ALLOWED_ORIGINS.append(_cleaned)
 
 
+_http_client: httpx.AsyncClient | None = None
+
+
+def _get_http_client() -> httpx.AsyncClient:
+    """Return shared pooled HTTP client for Ollama keep-alive reuse."""
+    global _http_client
+    if _http_client is None or _http_client.is_closed:
+        _http_client = httpx.AsyncClient(
+            timeout=httpx.Timeout(connect=5.0, read=90.0, write=10.0, pool=5.0),
+            limits=httpx.Limits(max_keepalive_connections=10, max_connections=20, keepalive_expiry=120.0),
+        )
+    return _http_client
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    global _http_client
     init_db()
-    yield
+    _http_client = httpx.AsyncClient(
+        timeout=httpx.Timeout(connect=5.0, read=90.0, write=10.0, pool=5.0),
+        limits=httpx.Limits(max_keepalive_connections=10, max_connections=20, keepalive_expiry=120.0),
+    )
+    if os.environ.get("JARVIS_WARMUP_MODEL", "").strip().lower() in {"1", "true", "yes"}:
+        try:
+            await _http_client.post(
+                OLLAMA_CHAT_URL,
+                json={"model": MODEL, "messages": [{"role": "user", "content": "ok"}], "stream": False, "keep_alive": OLLAMA_KEEP_ALIVE, "options": {"num_predict": 1}},
+                timeout=30.0,
+            )
+        except Exception:
+            pass
+    try:
+        yield
+    finally:
+        if _http_client is not None and not _http_client.is_closed:
+            await _http_client.aclose()
+        _http_client = None
 
 
 app = FastAPI(
@@ -186,9 +225,24 @@ async def protect_api(request: Request, call_next):
     _add_security_headers(response, request.url.path)
     return response
 
+class SelectiveGZipMiddleware:
+    """Compress JSON/text API responses >=500B while never buffering SSE streams."""
+
+    def __init__(self, app, minimum_size: int = 500):
+        self._app = app
+        self._gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope.get("path", "").endswith("/stream"):
+            await self._app(scope, receive, send)
+            return
+        await self._gzip(scope, receive, send)
+
+
 # ----------------------------------------------------------------
 # CORS: explicit origins only; CORS is not a replacement for the access key.
 # ----------------------------------------------------------------
+app.add_middleware(SelectiveGZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
@@ -979,7 +1033,7 @@ async def execute_isolated_chat(module_id: str, message: str) -> dict:
     # Step 3: Local Ollama AI Runtime (Single Shared Runtime with Isolated Payload)
     records_slice = fetch_module_records_slice(mod_id)
     records_block = format_module_records(mod_id, records_slice)
-    module_history = get_recent_messages(mod_id, limit=12)
+    module_history = get_recent_messages(mod_id, limit=HISTORY_TURN_LIMIT)
 
     prompt_content = MODULE_SYSTEM_PROMPTS.get(mod_id, MODULE_SYSTEM_PROMPTS["overview"]) + "\n" + SECURITY_SYSTEM_RULES
     messages = [
@@ -992,21 +1046,21 @@ async def execute_isolated_chat(module_id: str, message: str) -> dict:
     messages.append({"role": "user", "content": message})
 
     try:
-        async with httpx.AsyncClient(timeout=90.0) as client:
-            response = await client.post(
-                OLLAMA_CHAT_URL,
-                json={
-                    "model": MODEL,
-                    "messages": messages,
-                    "stream": False,
-                    "keep_alive": "10m",
-                    "options": {"num_predict": 220, "temperature": 0.25},
-                },
-            )
-            response.raise_for_status()
-            result = response.json()
-            raw_reply = result.get("message", {}).get("content", "I couldn't form a response. Please try again.")
-            reply, keep = scrub(raw_reply, module_id=mod_id)
+        client = _get_http_client()
+        response = await client.post(
+            OLLAMA_CHAT_URL,
+            json={
+                "model": MODEL,
+                "messages": messages,
+                "stream": False,
+                "keep_alive": OLLAMA_KEEP_ALIVE,
+                "options": {"num_predict": 200, "num_ctx": 2048, "temperature": 0.25},
+            },
+        )
+        response.raise_for_status()
+        result = response.json()
+        raw_reply = result.get("message", {}).get("content", "I couldn't form a response. Please try again.")
+        reply, keep = scrub(raw_reply, module_id=mod_id)
     except httpx.TimeoutException:
         raise HTTPException(status_code=504, detail=f"Local AI timed out for module '{mod_id}'. Please retry.")
     except httpx.HTTPError:
@@ -1061,10 +1115,10 @@ async def stream_isolated_chat(module_id: str, message: str):
         yield "data: [DONE]\n\n"
         return
 
-    # --- local AI streaming path ---
+    # --- local AI streaming path with sliding-window lookahead scrubber ---
     records_slice = fetch_module_records_slice(mod_id)
     records_block = format_module_records(mod_id, records_slice)
-    module_history = get_recent_messages(mod_id, limit=12)
+    module_history = get_recent_messages(mod_id, limit=HISTORY_TURN_LIMIT)
 
     prompt_content = MODULE_SYSTEM_PROMPTS.get(mod_id, MODULE_SYSTEM_PROMPTS["overview"]) + "\n" + SECURITY_SYSTEM_RULES
     ollama_messages = [
@@ -1077,33 +1131,59 @@ async def stream_isolated_chat(module_id: str, message: str):
     ollama_messages.append({"role": "user", "content": message})
 
     full_reply_parts: list[str] = []
+    emitted_len = 0
+    aborted_by_guard = False
+    final_reply = ""
+    keep = True
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
-            async with client.stream(
-                "POST",
-                OLLAMA_CHAT_URL,
-                json={
-                    "model": MODEL,
-                    "messages": ollama_messages,
-                    "stream": True,
-                    "keep_alive": "10m",
-                    "options": {"num_predict": 220, "temperature": 0.25},
-                },
-            ) as resp:
-                resp.raise_for_status()
-                async for raw_line in resp.aiter_lines():
-                    raw_line = raw_line.strip()
-                    if not raw_line:
-                        continue
-                    try:
-                        chunk = json.loads(raw_line)
-                    except json.JSONDecodeError:
-                        continue
-                    token = chunk.get("message", {}).get("content", "")
-                    if token:
-                        full_reply_parts.append(token)
-                    if chunk.get("done"):
+        client = _get_http_client()
+        async with client.stream(
+            "POST",
+            OLLAMA_CHAT_URL,
+            json={
+                "model": MODEL,
+                "messages": ollama_messages,
+                "stream": True,
+                "keep_alive": OLLAMA_KEEP_ALIVE,
+                "options": {"num_predict": 200, "num_ctx": 2048, "temperature": 0.25},
+            },
+        ) as resp:
+            resp.raise_for_status()
+            async for raw_line in resp.aiter_lines():
+                raw_line = raw_line.strip()
+                if not raw_line:
+                    continue
+                try:
+                    chunk = json.loads(raw_line)
+                except json.JSONDecodeError:
+                    continue
+                token = chunk.get("message", {}).get("content", "")
+                if token:
+                    full_reply_parts.append(token)
+                    accumulated = "".join(full_reply_parts)
+
+                    # Abort immediately if any secret, leak, or unsafe content appears
+                    if not is_safe_prefix_for_stream(accumulated, module_id=mod_id):
+                        final_reply, keep = scrub(accumulated, module_id=mod_id)
+                        if emitted_len == 0:
+                            yield "data: " + json.dumps({"delta": final_reply}) + "\n\n"
+                        else:
+                            yield "data: " + json.dumps({"replace": final_reply}) + "\n\n"
+                        aborted_by_guard = True
                         break
+
+                    # Emit safe prefix outside the lookahead buffer at a whitespace boundary
+                    safe_end = len(accumulated) - STREAM_LOOKAHEAD_CHARS
+                    if safe_end > emitted_len:
+                        cut = accumulated.rfind(" ", emitted_len, safe_end)
+                        if cut == -1:
+                            cut = accumulated.rfind("\n", emitted_len, safe_end)
+                        if cut > emitted_len:
+                            delta = accumulated[emitted_len:cut]
+                            yield "data: " + json.dumps({"delta": delta}) + "\n\n"
+                            emitted_len = cut
+                if chunk.get("done"):
+                    break
     except httpx.TimeoutException:
         yield "data: " + json.dumps({"error": f"Local AI timed out for '{mod_id}'. Please retry."}) + "\n\n"
         yield "data: [DONE]\n\n"
@@ -1113,17 +1193,22 @@ async def stream_isolated_chat(module_id: str, message: str):
         yield "data: [DONE]\n\n"
         return
 
-    # --- persist full turn ---
-    raw_reply = "".join(full_reply_parts)
-    reply, keep = scrub(raw_reply, module_id=mod_id)
-
-    if reply:
-        yield "data: " + json.dumps({"delta": reply}) + "\n\n"
+    # --- finalize remaining lookahead tail and persist ---
+    if not aborted_by_guard:
+        raw_reply = "".join(full_reply_parts)
+        final_reply, keep = scrub(raw_reply, module_id=mod_id)
+        if not keep:
+            if emitted_len == 0:
+                yield "data: " + json.dumps({"delta": final_reply}) + "\n\n"
+            else:
+                yield "data: " + json.dumps({"replace": final_reply}) + "\n\n"
+        elif len(final_reply) > emitted_len:
+            yield "data: " + json.dumps({"delta": final_reply[emitted_len:]}) + "\n\n"
 
     msg_id = 0
     created_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    if keep and reply:
-        msg_id, created_at = save_chat_turn(mod_id, message, reply)
+    if keep and final_reply:
+        msg_id, created_at = save_chat_turn(mod_id, message, final_reply)
 
     yield "data: " + json.dumps({"done": True, "id": msg_id, "created_at": created_at}) + "\n\n"
     yield "data: [DONE]\n\n"
