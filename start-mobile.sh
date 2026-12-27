@@ -37,7 +37,8 @@ if [[ -z "$WIFI_IP" ]]; then
 fi
 
 WEB_ORIGIN="http://${WIFI_IP}:3000"
-export JARVIS_WEB_ORIGIN="${WEB_ORIGIN},http://10.0.2.2:3000"
+EXTRA_ORIGINS="${JARVIS_WEB_ORIGIN:-}"
+export JARVIS_WEB_ORIGIN="${WEB_ORIGIN},http://10.0.2.2:3000${EXTRA_ORIGINS:+,${EXTRA_ORIGINS}}"
 
 # ── Automatically clear stale processes on ports 8000 & 3000 ─────────────────
 for PORT in 8000 3000; do

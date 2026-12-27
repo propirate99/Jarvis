@@ -1,8 +1,13 @@
 "use client";
 
+import { useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { STATIC_HOST_MESSAGE } from "../lib/auth";
+import { isStaticBackendMissing, setConfiguredApiUrl } from "../lib/jarvis-chat";
 import { Icon } from "./Icon";
+
+const emptySubscribe = () => () => {};
 
 export function AuthShell({
   title,
@@ -16,6 +21,24 @@ export function AuthShell({
   footer?: React.ReactNode;
 }) {
   const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+  const staticMissing = useSyncExternalStore(
+    emptySubscribe,
+    () => isStaticBackendMissing(),
+    () => false,
+  );
+  const [serverUrl, setServerUrl] = useState("");
+  const [serverError, setServerError] = useState("");
+
+  function handleConnect(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setServerError("");
+    try {
+      setConfiguredApiUrl(serverUrl);
+      window.location.reload();
+    } catch (caught) {
+      setServerError(caught instanceof Error ? caught.message : "Enter a valid HTTPS server URL.");
+    }
+  }
 
   return (
     <main className="app auth-page">
@@ -37,6 +60,43 @@ export function AuthShell({
           <h1 id="auth-heading">{title}</h1>
           <p>{subtitle}</p>
         </div>
+
+        {staticMissing && (
+          <form className="auth-form" onSubmit={handleConnect} noValidate style={{ marginBottom: 16 }}>
+            <div
+              className="auth-status"
+              role="status"
+              style={{
+                textAlign: "left",
+                padding: "10px 14px",
+                borderRadius: 14,
+                border: "1px solid var(--line)",
+                background: "color-mix(in srgb, var(--solid) 75%, transparent)",
+                fontSize: 13,
+                lineHeight: 1.45,
+              }}
+            >
+              {STATIC_HOST_MESSAGE}
+            </div>
+            {serverError && <div className="auth-error" role="alert">{serverError}</div>}
+            <div className="auth-field">
+              <label htmlFor="jarvis-server-url">Backend Server URL</label>
+              <div className="auth-password-wrap">
+                <input
+                  id="jarvis-server-url"
+                  name="server_url"
+                  type="url"
+                  placeholder="https://your-tunnel.trycloudflare.com"
+                  value={serverUrl}
+                  onChange={(e) => setServerUrl(e.target.value)}
+                  style={{ paddingRight: 96 }}
+                  required
+                />
+                <button type="submit" className="auth-toggle">Connect</button>
+              </div>
+            </div>
+          </form>
+        )}
 
         {children}
 
