@@ -23,18 +23,7 @@ if [[ ! -x "$ROOT/frontend/node_modules/.bin/next" ]]; then
   echo "ERROR: Frontend node_modules not found. Run 'npm install' inside frontend/ first." >&2
   exit 1
 fi
-if [[ -z "${JARVIS_API_TOKEN:-}" ]]; then
-  if ! command -v openssl >/dev/null 2>&1; then
-    echo "ERROR: openssl is required to generate the backend access key." >&2
-    exit 1
-  fi
-  JARVIS_API_TOKEN="$(openssl rand -hex 32)"
-fi
-if [[ ${#JARVIS_API_TOKEN} -lt 32 ]]; then
-  echo "ERROR: JARVIS_API_TOKEN must contain at least 32 characters." >&2
-  exit 1
-fi
-export JARVIS_API_TOKEN
+export JARVIS_ENV="${JARVIS_ENV:-development}"
 
 # ── Detect Mac's LAN IP (try en0 → en1 → en2) ────────────────────────────────
 WIFI_IP=""
@@ -52,9 +41,13 @@ WEB_ORIGIN="http://${WIFI_IP}:3000"
 # ── Automatically clear stale processes on ports 8000 & 3000 ─────────────────
 for PORT in 8000 3000; do
   if command -v lsof >/dev/null 2>&1 && lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-    echo "Freeing port $PORT from stale process..."
-    lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t | xargs kill -9 2>/dev/null || true
-    sleep 0.5
+    echo "Stopping stale process on port $PORT..."
+    lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t | xargs kill -TERM 2>/dev/null || true
+    sleep 1
+    if lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+      lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t | xargs kill -9 2>/dev/null || true
+      sleep 0.5
+    fi
   fi
 done
 
@@ -62,7 +55,8 @@ done
 ENV_FILE="$ROOT/frontend/.env.local"
 mkdir -p "$(dirname "$ENV_FILE")"
 TMP_ENV="$(mktemp)"
-[[ -f "$ENV_FILE" ]] && grep -Ev '^(NEXT_PUBLIC_API_URL|NEXT_PUBLIC_JARVIS_API_URL|JARVIS_BACKEND_URL)=' "$ENV_FILE" >"$TMP_ENV" || true
+trap 'rm -f "$TMP_ENV"' EXIT
+[[ -f "$ENV_FILE" ]] && grep -Ev '^JARVIS_BACKEND_URL=' "$ENV_FILE" >"$TMP_ENV" || true
 printf 'JARVIS_BACKEND_URL=http://127.0.0.1:8000\n' >>"$TMP_ENV"
 mv "$TMP_ENV" "$ENV_FILE"
 
@@ -104,15 +98,15 @@ echo "║  Backend API is loopback-only; use the UI proxy     ║"
 echo "║  Press Ctrl+C here to stop all servers cleanly      ║"
 echo "╚══════════════════════════════════════════════════════╝"
 echo ""
-printf 'JARVIS access key (enter in the browser prompt; keep private):\n%s\n\n' "$JARVIS_API_TOKEN"
+echo "Sign in or create an account in the browser when JARVIS opens."
+echo ""
 
 # ── Start FastAPI backend on loopback; mobile clients use the Next.js proxy ───
 (
   cd "$ROOT/backend"
   exec .venv/bin/uvicorn app.main:app \
     --host 127.0.0.1 \
-    --port 8000 \
-    --reload
+    --port 8000
 ) &
 BACKEND_PID=$!
 

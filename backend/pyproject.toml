@@ -5,6 +5,8 @@ description = "Local-first FastAPI backend for the JARVIS personal assistant."
 license = "MIT"
 requires-python = ">=3.13"
 dependencies = [
+    "argon2-cffi>=25.1.0",
+    "cryptography>=51.0.1",
     "fastapi[standard]>=0.165.0",
     "httpx>=0.28.1",
     "pydantic-settings>=2.16.3",

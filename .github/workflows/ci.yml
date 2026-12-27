@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  pull_request:
+    branches: ["main"]
+  push:
+    branches: ["main", "agent/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Setup Python 3.13
+        run: uv python install 3.13
+
+      - name: Install backend dependencies
+        run: uv sync --frozen
+
+      - name: Syntax check
+        run: uv run python -m py_compile app/*.py scripts/seed_test_users.py
+
+      - name: Run backend test suites
+        run: |
+          uv run python tests/test_auth_and_isolation.py
+          uv run python tests/test_isolation.py
+          uv run python tests/test_phase2_regressions.py
+
+      - name: Run OWASP dynamic scan
+        run: uv run python ../tests/security/owasp_scan.py
+
+      - name: Dependency audit (pip-audit)
+        run: |
+          uv export --no-hashes --no-emit-project -o /tmp/jarvis-ci-reqs.txt
+          uvx pip-audit --disable-pip --no-deps -r /tmp/jarvis-ci-reqs.txt
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: |
+          npx next typegen
+          npx tsc --noEmit
+
+      - name: Build (standard)
+        run: npm run build
+
+      - name: Build (GitHub Pages static export)
+        run: npm run build
+        env:
+          NODE_ENV: production
+          GITHUB_PAGES: "true"
+          NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL || '' }}
+
+      - name: Dependency audit (npm audit)
+        run: npm audit --audit-level=moderate

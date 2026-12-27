@@ -31,7 +31,7 @@ TUNNEL_PID=$!
 # Wait until trycloudflare URL appears
 TUNNEL_URL=""
 for i in {1..30}; do
-  TUNNEL_URL=$(grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$LOG_FILE" | head -n 1)
+  TUNNEL_URL="$(grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' "$LOG_FILE" | head -n 1 || true)"
   if [ -n "$TUNNEL_URL" ]; then
     break
   fi

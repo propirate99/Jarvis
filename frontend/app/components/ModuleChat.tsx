@@ -28,20 +28,20 @@ function Composer({
   onChange: (value: string) => void;
   onSubmit: () => void;
 }) {
-  const lens = useLiquidLens<HTMLFormElement>(16, 10);
+  const { ref: lensRef, style: lensStyle, defs: lensDefs } = useLiquidLens<HTMLFormElement>(16, 10);
 
   return (
     <form
-      ref={lens.ref}
+      ref={lensRef}
       className="composer floating glass"
-      style={lens.style}
+      style={lensStyle}
       onPointerMove={trackPointer}
       onSubmit={(event) => {
         event.preventDefault();
         onSubmit();
       }}
     >
-      {lens.defs}
+      {lensDefs}
       <input
         value={value}
         onChange={(event) => onChange(event.target.value)}
@@ -65,6 +65,7 @@ export function ModuleChat({
   draft,
   loading,
   error,
+  userInitial = "U",
   onDraftChange,
   onSend,
 }: {
@@ -73,12 +74,15 @@ export function ModuleChat({
   draft: string;
   loading: boolean;
   error: string;
+  userInitial?: string;
   onDraftChange: (value: string) => void;
   onSend: (text?: string) => void;
 }) {
   const threadRef = useRef<HTMLDivElement>(null);
   const shouldAutoScroll = useRef(true);
   const previousMessageCount = useRef(messages.length);
+
+  const lastMessageContent = messages[messages.length - 1]?.content;
 
   // Keep streamed text in view unless the user has scrolled back to read.
   useEffect(() => {
@@ -94,7 +98,7 @@ export function ModuleChat({
       }
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [messages.length, messages[messages.length - 1]?.content, loading]);
+  }, [messages.length, lastMessageContent, loading]);
 
   return (
     <div className="chat surface" data-module={module.id}>
@@ -124,25 +128,27 @@ export function ModuleChat({
               thread.scrollHeight - thread.clientHeight - thread.scrollTop < 96;
           }}
         >
-          {messages.map((message) => {
+          {messages.map((message, index) => {
             const time = formatTime(message.createdAt);
+            const isPendingPlaceholder =
+              loading && index === messages.length - 1 && message.role === "assistant" && !message.content;
             return (
               <div className={`row ${message.role}`} key={message.id}>
                 {message.role === "assistant" && <span className="mini-avatar"><Icon name="spark" size={14} /></span>}
-                <div className="bubble">
-                  <p className="bubble-text">{message.content}</p>
-                  {time && <time className="bubble-time" dateTime={message.createdAt}>{time}</time>}
-                </div>
-                {message.role === "user" && <span className="mini-avatar user">P</span>}
+                {isPendingPlaceholder ? (
+                  <div className="bubble typing" role="status" aria-label="JARVIS is thinking">
+                    <i /><i /><i /><span>Thinking</span>
+                  </div>
+                ) : (
+                  <div className="bubble">
+                    <p className="bubble-text">{message.content}</p>
+                    {time && <time className="bubble-time" dateTime={message.createdAt}>{time}</time>}
+                  </div>
+                )}
+                {message.role === "user" && <span className="mini-avatar user">{userInitial}</span>}
               </div>
             );
           })}
-          {loading && messages[messages.length - 1]?.role !== "assistant" && (
-            <div className="row assistant">
-              <span className="mini-avatar"><Icon name="spark" size={14} /></span>
-              <div className="bubble typing"><i /><i /><i /><span>Thinking locally</span></div>
-            </div>
-          )}
         </div>
       )}
 

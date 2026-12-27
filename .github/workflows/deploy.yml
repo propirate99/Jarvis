@@ -5,13 +5,11 @@ on:
     branches: ["main"]
   workflow_dispatch:
 
-# Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
 permissions:
   contents: read
   pages: write
   id-token: write
 
-# Allow only one concurrent deployment, skipping runs queued between the run in-progress and latest queued.
 concurrency:
   group: "pages"
   cancel-in-progress: false
@@ -26,7 +24,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: frontend/package-lock.json
 
@@ -37,6 +35,13 @@ jobs:
         run: npm ci
         working-directory: frontend
 
+      - name: Lint and type-check
+        run: |
+          npm run lint
+          npx next typegen
+          npx tsc --noEmit
+        working-directory: frontend
+
       - name: Build Next.js static site
         run: npm run build
         working-directory: frontend
@@ -45,12 +50,8 @@ jobs:
           GITHUB_PAGES: "true"
           NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL || secrets.NEXT_PUBLIC_API_URL || '' }}
 
-      - name: Add .nojekyll and duplicate for GitHub Pages subpath compatibility
-        run: |
-          touch frontend/out/.nojekyll
-          # Ensure assets are reachable both at domain root and repository basePath (/Jarvis)
-          mkdir -p frontend/out/Jarvis
-          cp -r frontend/out/* frontend/out/Jarvis/ 2>/dev/null || true
+      - name: Add .nojekyll
+        run: touch frontend/out/.nojekyll
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
@@ -67,4 +68,3 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
-

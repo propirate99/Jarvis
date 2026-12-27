@@ -1,6 +1,6 @@
-const CACHE_NAME = "jarvis-pwa-v1";
+const CACHE_NAME = "jarvis-pwa-v2";
 const APP_SHELL_URL = self.registration.scope;
-const STATIC_ASSET = /\/_next\/static\/|\/(?:jarvis-icon-(?:192|512|maskable-512)\.png|apple-touch-icon\.png|favicon\.(?:ico|png))$/;
+const STATIC_ASSET = /\/_next\/static\/|\/(?:app-logo\.png|manifest\.webmanifest|jarvis-icon-(?:192|512|maskable-512)\.png|apple-touch-icon\.png|favicon\.(?:ico|png))$/;
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

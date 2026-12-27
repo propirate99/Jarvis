@@ -1,121 +1,146 @@
 # JARVIS Architecture
 
-JARVIS is a purpose-built, local-first personal assistant composed of a Next.js frontend, a FastAPI backend, SQLite persistence, and a local AI runtime. It is specially configured and trained by PUNITH J for budgeting, assignments, events, recovery, and productivity.
+JARVIS is a local-first personal assistant composed of a responsive, installable **Next.js 16** web/PWA frontend, a **FastAPI** backend, **SQLite** persistence, and a local **Ollama** AI runtime. It is configured by PUNITH J for budgeting, assignments, events, recovery, and productivity.
 
 ## System Overview
 
 ```text
-Browser
+Browser / Mobile PWA (Next.js 16, React 19, TypeScript)
   |
-  | HTTP / SSE / WebSocket
+  | HTTP / POST-SSE / WebSocket
   v
-Next.js 16 frontend
-  |
-  | Next.js rewrite or direct API URL
-  v
-FastAPI backend
-  |                         |
-  |                         +--> SQLite (backend/data/jarvis.db)
+Same-origin Next.js rewrites (local/LAN)  OR  HTTPS Tunnel / API URL (GitHub Pages)
   |
   v
-Local AI runtime
+FastAPI Backend (backend/app/main.py)
+  |                                   |
+  |                                   +--> SQLite (data/jarvis.db)
+  v
+Local Ollama Runtime (http://127.0.0.1:11434/api/chat, model: llama3.2:1b)
 ```
 
-GitHub Pages may serve the static frontend, but it does not run the FastAPI or local AI services. A remote or LAN backend must be configured separately.
+> **Note:** GitHub Pages hosts static frontend assets only (`output: "export"`). It does not run FastAPI or Ollama; remote access requires a separate HTTPS endpoint (e.g. `start-tunnel.sh` via Cloudflare Quick Tunnel).
 
-## Workspaces
+## Repository Layout
 
-Each sidebar workspace has its own:
+```text
+JARVIS/
+├── .env.example                 # Template for frontend & backend env vars
+├── .github/workflows/deploy.yml # GitHub Pages static build & deploy workflow
+├── backend/
+│   ├── pyproject.toml           # Python 3.13+ dependencies (uv)
+│   ├── uv.lock                  # Locked Python dependency versions
+│   ├── app/
+│   │   ├── __init__.py
+│   │   ├── main.py              # FastAPI app, middleware, SQLite, routes, SSE/WS
+│   │   └── jarvis_core.py       # Module prompts, regex guards, output scrubber
+│   └── tests/
+│       └── test_isolation.py    # Integration & isolation tests
+├── data/                        # Gitignored local runtime data
+│   ├── jarvis.db                # Active SQLite database (at repo root, NOT backend/data/)
+│   ├── backups/                 # Pre-migration SQLite backups
+│   └── memory/                  # Reserved local directory
+├── docs/
+│   ├── ARCHITECTURE.md          # This document
+│   └── agent-reports/           # Phase-by-phase audit & verification reports
+├── frontend/
+│   ├── next.config.ts           # Static export toggle, basePath, API rewrites
+│   ├── package.json             # Next.js 16.4.6, React 19.3.0, Tailwind 4.3.3
+│   ├── app/
+│   │   ├── layout.tsx           # Fonts (Manrope, Instrument Serif), viewport, metadata
+│   │   ├── manifest.ts          # PWA web app manifest (force-static)
+│   │   ├── globals.css          # Liquid Glass design tokens & responsive breakpoints
+│   │   ├── page.tsx             # Shell, sidebar/dock, topbar, mounted module views
+│   │   ├── components/
+│   │   │   ├── Icon.tsx         # SVG icon set
+│   │   │   ├── InstallAppButton.tsx # PWA install prompt & iOS fallback modal
+│   │   │   └── ModuleChat.tsx   # Thread view, auto-scroll, floating glass composer
+│   │   └── lib/
+│   │       ├── glass.tsx        # Pointer specular tracking & Chromium refraction lens
+│   │       ├── jarvis-chat.ts   # API adapter, SSE parser, auth header, useModuleChat
+│   │       └── modules.ts       # Single source of truth for the 7 workspaces
+│   └── public/                  # Icons, app-logo.png, service-worker.js
+├── start-mobile.sh              # Builds prod frontend on 0.0.0.0:3000; FastAPI on loopback
+└── start-tunnel.sh              # Exposes loopback backend over Cloudflare HTTPS Quick Tunnel
+```
 
-- Frontend chat messages and draft state
-- Backend chat thread
-- SQLite conversation history
-- System prompt
-- Domain records, where applicable
+## Entry Points
 
-| Workspace ID | API ID | Primary data |
+- **Backend**: `uvicorn app.main:app --host 127.0.0.1 --port 8000` (from `backend/`).
+- **Frontend (dev)**: `npm run dev` (from `frontend/`, proxies API traffic via `next.config.ts` rewrites).
+- **Frontend (LAN/mobile PWA)**: `./start-mobile.sh` (runs `next build && next start -H 0.0.0.0 -p 3000`, FastAPI on `127.0.0.1:8000`).
+- **Static export (GitHub Pages)**: `GITHUB_PAGES=true npm run build` (outputs to `frontend/out` with `basePath: "/Jarvis"`).
+- **Mobile app**: Responsive PWA (no separate native Android/iOS/Flutter/React Native codebase). Mobile layout activates at `@media (max-width: 900px)` (collapsed rail) and `@media (max-width: 640px)` (floating bottom tab dock, safe-area insets).
+
+## Workspaces (Isolated Modules)
+
+| Workspace ID | Backend `apiId` | Primary SQLite Table(s) |
 | --- | --- | --- |
-| `overview` | `overview` | Cross-domain summary metrics |
-| `assistant` | `assistant` | General private conversation |
-| `budget` | `budget` | Budget transactions |
-| `assignments` | `academics` | Coursework assignments |
-| `events` | `events` | Planned events |
-| `recovery` | `recovery` | Habit and recovery logs |
-| `behaviour` | `behaviour` | Activity and productivity logs |
+| `overview` | `overview` | Cross-domain aggregate queries |
+| `assistant` | `assistant` | `chat_messages` (`module_id='assistant'`), optional profile name |
+| `budget` | `budget` | `budget_transactions` (exact integer paise) |
+| `academics` (UI) / `assignments` (DB) | `academics` -> `assignments` | `assignments` |
+| `events` | `events` | `events` |
+| `recovery` | `recovery` | `recovery_logs` |
+| `behaviour` | `behaviour` | `activity_logs` |
 
-The frontend module list is defined in `frontend/app/lib/modules.ts`. The backend prompt and module allow-list are defined in `backend/app/jarvis_core.py`.
+## API Routes (Baseline — Pre-Audit)
 
-## Frontend
+| Method & Path | Purpose | Auth (Baseline) |
+| --- | --- | --- |
+| `GET /` | Service banner | `JARVIS_API_TOKEN` bearer |
+| `GET /health` | Health & DB connectivity check | Public |
+| `POST /chat` | Legacy keyword-routed chat | `JARVIS_API_TOKEN` bearer |
+| `POST /chat/{module_id}` | Isolated module chat (non-streaming) | `JARVIS_API_TOKEN` bearer |
+| `POST /chat/{module_id}/stream` | Isolated module chat (POST SSE) | `JARVIS_API_TOKEN` bearer |
+| `GET /chat/{module_id}/messages` | Fetch module chat history | `JARVIS_API_TOKEN` bearer |
+| `POST /chat/{module_id}/reset` | Clear module chat history | `JARVIS_API_TOKEN` bearer |
+| `POST /reset` | Clear all chat histories | `JARVIS_API_TOKEN` bearer |
+| `GET /api/modules/{module_id}/threads/{thread_id}/messages` | RESTful thread history | `JARVIS_API_TOKEN` bearer |
+| `POST /api/modules/{module_id}/threads/{thread_id}/chat` | RESTful thread chat | `JARVIS_API_TOKEN` bearer |
+| `POST /api/modules/{module_id}/threads/{thread_id}/stream` | RESTful thread SSE chat | `JARVIS_API_TOKEN` bearer |
+| `DELETE /api/modules/{module_id}/threads/{thread_id}` | RESTful thread reset | `JARVIS_API_TOKEN` bearer |
+| `WS /ws`, `WS /ws/{module_id}` | WebSocket chat streaming | `JARVIS_API_TOKEN` bearer header |
+| `GET /modules/{module_id}/records` | Module-scoped records bundle | `JARVIS_API_TOKEN` bearer |
+| `GET /overview/summary` | Cross-domain snapshot | `JARVIS_API_TOKEN` bearer |
+| `GET /budget/summary`, `GET/POST /budget/transactions`, `DELETE /budget/transactions/{id}` | Budget CRUD & monthly audit | `JARVIS_API_TOKEN` bearer |
+| `GET/POST /events`, `DELETE /events/{id}` | Events CRUD | `JARVIS_API_TOKEN` bearer |
+| `GET/POST /assignments`, `PATCH/DELETE /assignments/{id}` | Assignments CRUD | `JARVIS_API_TOKEN` bearer |
+| `GET /productivity/summary`, `GET/POST /activity-logs`, `DELETE /activity-logs/{id}` | Activity & productivity CRUD | `JARVIS_API_TOKEN` bearer |
+| `GET/POST /recovery/logs`, `DELETE /recovery/logs/{id}` | Recovery check-ins CRUD | `JARVIS_API_TOKEN` bearer |
+| `GET /profile`, `PUT /profile/{key}` | Key/value preferences | `JARVIS_API_TOKEN` bearer |
 
-The frontend keeps workspace state in mounted page instances. Switching tabs only changes the active workspace; it does not discard state in other workspaces or share drafts, loading indicators, errors, or messages.
+## Auth Flow (Baseline)
 
-The API adapter in `frontend/app/lib/jarvis-chat.ts` supports:
+- All HTTP endpoints except `/health` and `OPTIONS` preflight require `Authorization: Bearer <JARVIS_API_TOKEN>` (minimum 32 chars). Fails closed with HTTP `503` if unset or short, HTTP `401` if invalid/missing.
+- WebSocket endpoints check the `Authorization` header (browser `WebSocket` API cannot set custom headers — bug flagged for Phase 2/5).
+- Frontend stores the shared access key in `sessionStorage` per origin via `window.prompt()`. There is **no** multi-user account system yet (to be implemented in Phase 5).
 
-- POST-based SSE responses (chat text is not placed in request URLs; model output is buffered until secret filtering completes)
-- POST fallback if streaming fails
-- Tab-scoped bearer-key storage and retry after an authentication prompt
-- Health checks
-- Per-workspace message history
-- Per-workspace reset operations
-- Direct API URLs, URL query overrides, and browser-local saved overrides
+## Database Access (Baseline)
 
-`frontend/next.config.ts` provides same-origin rewrites to `JARVIS_BACKEND_URL` (loopback by default), while static GitHub Pages builds can call a configured HTTPS API URL directly.
+- Single SQLite file at `<repo_root>/data/jarvis.db` (note: older docs incorrectly wrote `backend/data/jarvis.db`).
+- Raw `sqlite3.connect(DB_PATH)` per call with `PRAGMA foreign_keys = ON` and parameterized `?` queries.
+- Tables: `chat_threads`, `chat_messages`, `budget_transactions`, `events`, `assignments`, `activity_logs`, `recovery_logs`, `preferences`.
+- No `user_id` column, no schema migrations table, no WAL mode, no busy timeout (addressed in Phase 2 & 5).
 
-## Backend
+## AI Call Path (Baseline)
 
-FastAPI is implemented in `backend/app/main.py`. Startup initializes SQLite tables in `backend/data/jarvis.db`.
+1. `precheck(message)` in `backend/app/jarvis_core.py`: checks `CRISIS_RE`, `JAILBREAK_RE`, `IDENTITY_RE`, `OFFTOPIC_RE`.
+2. `is_record_query(mod_id, message)`: returns deterministic SQLite-backed summary without invoking the LLM.
+3. Otherwise builds messages: `[system prompt + SECURITY_SYSTEM_RULES, system RECORDS block, last 12 module messages, user message]`.
+4. Sends POST to `http://127.0.0.1:11434/api/chat` (`MODEL = "llama3.2:1b"`, `keep_alive: "10m"`, `num_predict: 220`, `temperature: 0.25`).
+5. Runs `scrub(raw_reply)` against `LEAK_RE` and `SECRET_RE`. Currently `stream_isolated_chat()` buffers the **entire** Ollama response before emitting a single SSE delta — destroying Time-To-First-Token (addressed in Phase 4).
 
-Main route groups include:
+## Environment Variables Used
 
-- `GET /health`
-- `POST /chat/{module_id}`
-- `POST /chat/{module_id}/stream`
-- `GET /chat/{module_id}/messages`
-- `POST /chat/{module_id}/reset`
-- `GET /api/modules/{module_id}/threads/{thread_id}/messages`
-- `POST /api/modules/{module_id}/threads/{thread_id}/chat`
-- `POST /api/modules/{module_id}/threads/{thread_id}/stream`
-- `DELETE /api/modules/{module_id}/threads/{thread_id}`
-- `GET /modules/{module_id}/records`
-- Budget, assignment, event, activity, recovery, overview, and profile routes
-
-The API validates workspace IDs before reading or writing chat or domain data.
-
-## Persistence
-
-SQLite stores chat threads and module-scoped domain records:
-
-- `chat_threads`
-- `chat_messages`
-- `budget_transactions`
-- `assignments`
-- `events`
-- `recovery_logs`
-- `activity_logs`
-- `preferences`
-
-Chat memory is keyed by module ID. A reset deletes only the selected workspace's messages.
-
-## AI Execution
-
-Each chat request passes the following to the isolated local AI prompt:
-
-1. The workspace system prompt
-2. Records from the active workspace
-3. Recent turns from the active workspace
-4. The current user message
-
-The backend never includes conversation turns or domain records from another workspace. It also applies prechecks for identity questions, out-of-scope requests, and crisis language.
-
-The backend sends chat requests to its configured local AI runtime.
-
-## Safety Boundaries
-
-- All API routes other than `/health` require a configured bearer token. The token must be at least 32 characters; the mobile helper generates one and prints it for private entry in the browser.
-- The mobile helper binds FastAPI to loopback and exposes LAN access only through the Next.js proxy. Cloudflare tunnels still work but require the access key; do not share the key or expose the backend port directly.
-- HTTP requests are rate-limited, declared oversized bodies are rejected, API responses are not cacheable, and CORS uses explicit origins. These controls supplement rather than replace authentication.
-- Messages and saved records are treated as untrusted prompt data. Prompt-injection prechecks and output filters block common jailbreak attempts and credential-shaped responses, but model prompt filters are not a guarantee against every attack.
-- Assignment assistance does not solve or generate homework, essays, or code.
-- Recovery support is not medical or clinical care.
-- Detected self-harm language receives an immediate safety response.
-- Domain answers are based on saved records or explicitly supplied user data rather than fabricated values.
+| Variable | Side | Default | Purpose |
+| --- | --- | --- | --- |
+| `JARVIS_API_TOKEN` | Backend | Required (min 32 chars) | Shared bearer access key (baseline) |
+| `JARVIS_WEB_ORIGIN` | Backend | `""` | Additional allowed CORS origin |
+| `JARVIS_BACKEND_URL` | Frontend server | `http://127.0.0.1:8000` | Next.js rewrite destination |
+| `JARVIS_ALLOWED_DEV_ORIGINS` | Frontend server | `""` | Comma-separated Next.js `allowedDevOrigins` |
+| `NEXT_PUBLIC_API_URL` | Frontend client | — | Build-time remote backend URL |
+| `NEXT_PUBLIC_JARVIS_API_URL` | Frontend client | `http://127.0.0.1:8000` | Alternate build-time backend URL (set in `frontend/.env.local`) |
+| `NEXT_PUBLIC_JARVIS_API` | Frontend client | — | Legacy alternate env var name |
+| `GITHUB_PAGES` / `GITHUB_ACTIONS` | Frontend build | `false` | Enables `output: "export"` and `basePath: "/Jarvis"` |
+| `NEXT_PUBLIC_BASE_PATH` | Frontend build | `""` (or `/Jarvis` on Pages) | Prefix for manifest/icon/SW paths |
