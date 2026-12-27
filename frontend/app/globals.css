@@ -1141,6 +1141,12 @@ p {
   }
 }
 
+@media (max-width: 900px) {
+  .auth-page .brand-name {
+    display: inline;
+  }
+}
+
 @media (max-width: 640px) {
   .app {
     display: block;
@@ -1632,7 +1638,30 @@ p {
   color: var(--muted);
 }
 
+@media (max-width: 900px) {
+  .auth-page .brand-name {
+    display: inline;
+  }
+}
+
 @media (max-width: 640px) {
+  .auth-page {
+    display: flex;
+  }
+
+  .auth-page .auth-brand {
+    display: flex;
+  }
+
+  .auth-sep {
+    display: none;
+  }
+
+  .auth-footer {
+    flex-direction: column;
+    gap: 4px;
+  }
+
   .topbar-right .account-wrap {
     display: flex;
   }

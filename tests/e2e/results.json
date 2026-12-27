@@ -1,0 +1,230 @@
+{
+  "passed": 45,
+  "results": [
+    {
+      "name": "fe_header:nosniff",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "fe_header:x_frame_options",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "fe_header:referrer_policy",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "fe_header:csp",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "route_guard:unauth_redirects_to_login",
+      "passed": true,
+      "detail": "http://127.0.0.1:3018/login"
+    },
+    {
+      "name": "login_desktop:html_lang",
+      "passed": true,
+      "detail": "lang=en"
+    },
+    {
+      "name": "login_desktop:has_h1",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "login_desktop:all_inputs_labeled",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "login_desktop:all_buttons_named",
+      "passed": true,
+      "detail": "count=0"
+    },
+    {
+      "name": "login_desktop:no_horizontal_overflow",
+      "passed": true,
+      "detail": "1280px vs 1280px"
+    },
+    {
+      "name": "login_desktop:heading_contrast_aa",
+      "passed": true,
+      "detail": "ratio=18.64:1"
+    },
+    {
+      "name": "login_desktop:keyboard_tab_focuses_element",
+      "passed": true,
+      "detail": "A"
+    },
+    {
+      "name": "signup_desktop:html_lang",
+      "passed": true,
+      "detail": "lang=en"
+    },
+    {
+      "name": "signup_desktop:has_h1",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "signup_desktop:all_inputs_labeled",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "signup_desktop:all_buttons_named",
+      "passed": true,
+      "detail": "count=0"
+    },
+    {
+      "name": "signup_desktop:no_horizontal_overflow",
+      "passed": true,
+      "detail": "1280px vs 1280px"
+    },
+    {
+      "name": "signup_desktop:heading_contrast_aa",
+      "passed": true,
+      "detail": "ratio=18.64:1"
+    },
+    {
+      "name": "signup:lands_on_workspace",
+      "passed": true,
+      "detail": "http://127.0.0.1:3018/"
+    },
+    {
+      "name": "avatar:shows_user_initial_A",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "workspace_desktop:html_lang",
+      "passed": true,
+      "detail": "lang=en"
+    },
+    {
+      "name": "workspace_desktop:has_h1",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "workspace_desktop:all_inputs_labeled",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "workspace_desktop:all_buttons_named",
+      "passed": true,
+      "detail": "count=0"
+    },
+    {
+      "name": "workspace_desktop:no_horizontal_overflow",
+      "passed": true,
+      "detail": "1280px vs 1280px"
+    },
+    {
+      "name": "workspace_desktop:heading_contrast_aa",
+      "passed": true,
+      "detail": "ratio=18.64:1"
+    },
+    {
+      "name": "route_guard:auth_cannot_view_login",
+      "passed": true,
+      "detail": "http://127.0.0.1:3018/"
+    },
+    {
+      "name": "ai_chat:alice_got_streamed_reply",
+      "passed": true,
+      "detail": "Set a timer for 25 minutes and work on a single task without any breaks or distr"
+    },
+    {
+      "name": "ai_chat:no_xml_tags_in_reply",
+      "passed": true,
+      "detail": "Set a timer for 25 minutes and work on a single task without any breaks or distr"
+    },
+    {
+      "name": "logout:returns_to_login",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "isolation:bob_sees_zero_alice_messages",
+      "passed": true,
+      "detail": "bobBubbles=0"
+    },
+    {
+      "name": "login_mobile:html_lang",
+      "passed": true,
+      "detail": "lang=en"
+    },
+    {
+      "name": "login_mobile:has_h1",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "login_mobile:all_inputs_labeled",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "login_mobile:all_buttons_named",
+      "passed": true,
+      "detail": "count=0"
+    },
+    {
+      "name": "login_mobile:no_horizontal_overflow",
+      "passed": true,
+      "detail": "390px vs 390px"
+    },
+    {
+      "name": "login_mobile:heading_contrast_aa",
+      "passed": true,
+      "detail": "ratio=18.64:1"
+    },
+    {
+      "name": "workspace_mobile:html_lang",
+      "passed": true,
+      "detail": "lang=en"
+    },
+    {
+      "name": "workspace_mobile:has_h1",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "workspace_mobile:all_inputs_labeled",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "workspace_mobile:all_buttons_named",
+      "passed": true,
+      "detail": "count=0"
+    },
+    {
+      "name": "workspace_mobile:no_horizontal_overflow",
+      "passed": true,
+      "detail": "390px vs 390px"
+    },
+    {
+      "name": "workspace_mobile:heading_contrast_aa",
+      "passed": true,
+      "detail": "ratio=18.64:1"
+    },
+    {
+      "name": "browser:no_page_errors",
+      "passed": true,
+      "detail": ""
+    },
+    {
+      "name": "browser:no_unexpected_console_errors",
+      "passed": true,
+      "detail": ""
+    }
+  ]
+}
