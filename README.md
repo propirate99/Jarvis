@@ -2,6 +2,13 @@
 
 JARVIS is a local-first personal assistant for budgeting, assignments, events, recovery, and daily routines. Its responsive, installable Next.js app connects to a FastAPI backend that stores workspace data in SQLite and streams replies from a locally configured AI runtime. Data stays on your machine unless you intentionally configure a remote API or tunnel.
 
+## Live Deployment & Mini-Project Report
+
+- **Live Web App (GitHub Pages):** [https://propirate99.github.io/Jarvis/](https://propirate99.github.io/Jarvis/)
+- **Mini-Project Report (PDF):** [JARVIS_Mini_Project_Report_PUNITH_J_4VZ24CS078.pdf](docs/report/JARVIS_Mini_Project_Report_PUNITH_J_4VZ24CS078.pdf)
+- **Mini-Project Report (Word `.docx`):** [JARVIS_Mini_Project_Report_PUNITH_J_4VZ24CS078.docx](docs/report/JARVIS_Mini_Project_Report_PUNITH_J_4VZ24CS078.docx)
+- **Author:** PUNITH J (`4VZ24CS078`) — B.E. CS&E, 5th Semester, Artificial Intelligence (`BCS515B`), VTU CPGS Mysuru (`2026–2027`)
+
 ## Features
 
 - Isolated conversation memory for every workspace
@@ -142,7 +149,7 @@ The tunnel link contains no access key; enter the key printed by the server star
 
 The GitHub Actions workflow builds and deploys the static frontend to GitHub Pages on pushes to `main`. Configure `NEXT_PUBLIC_API_URL` or `NEXT_PUBLIC_JARVIS_API_URL` as a repository variable or secret when the hosted UI must call a remotely accessible FastAPI backend.
 
-GitHub Pages hosts static frontend assets only. It does not run the local AI or FastAPI backend.
+GitHub Pages hosts static frontend assets only. When no backend URL is configured, it runs in standalone User-ID-only browser mode (no password required, data isolated per User ID on the device). When connected to a hosted FastAPI backend (see [docs/HOSTING_RENDER.md](docs/HOSTING_RENDER.md)), password-protected multi-device sync is enabled automatically.
 
 The deployed HTTPS site can be installed from supported browsers using the **Install** control in the app header. On iPhone or iPad, open it in Safari and choose **Share → Add to Home Screen**. The app shell can launch offline, but backend features still require an API connection.
 
