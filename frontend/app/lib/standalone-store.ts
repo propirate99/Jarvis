@@ -229,39 +229,36 @@ function buildStandaloneReply(moduleId: ModuleId, message: string, username: str
     return MODULE_SCOPE_REPLIES[moduleId as Exclude<ModuleId, "assistant">];
   }
 
-  const modeNote =
-    "\n\n(Standalone GitHub Pages mode — saved locally on this device for your User ID. Full AI replies run on your Mac at localhost:3000 or when connected to a hosted backend URL.)";
-
   if (moduleId === "budget") {
     const calc = computeBudgetNote(clean);
-    if (calc) return `${calc}${modeNote}`;
-    return `I'm ready to audit your budget for "${username}". Paste figures like "income 20000, rent 7000, food 4500" and I'll calculate your exact total and remaining balance.${modeNote}`;
+    if (calc) return calc;
+    return `I'm ready to audit your budget for "${username}". Paste figures like "income 20000, rent 7000, food 4500" and I'll calculate your exact total and remaining balance.`;
   }
 
   if (moduleId === "academics") {
-    return `Logged in your Assignments workspace for "${username}". Share your due dates and course names to keep them recorded in this tab, or switch to a connected backend/local Ollama for AI study schedules.${modeNote}`;
+    return `Logged in your Assignments workspace for "${username}". Share your due dates and course names to keep them recorded in this tab, or switch to a connected backend/local Ollama for AI study schedules.`;
   }
 
   if (moduleId === "events") {
-    return `Saved in your Event Planner tab for "${username}". Here's a quick checklist template:\n• Confirm date, time, and venue\n• Finalize guest list & invites\n• Assign setup/logistics owners\n• Send a reminder 24 hours before${modeNote}`;
+    return `Saved in your Event Planner tab for "${username}". Here's a quick checklist template:\n• Confirm date, time, and venue\n• Finalize guest list & invites\n• Assign setup/logistics owners\n• Send a reminder 24 hours before`;
   }
 
   if (moduleId === "recovery") {
-    return `Check-in saved privately for "${username}" on this device. If an urge hits right now: pause 2 minutes, step away from the trigger, drink water, and log what sparked it so patterns stay clear.${modeNote}`;
+    return `Check-in saved privately for "${username}" on this device. If an urge hits right now: pause 2 minutes, step away from the trigger, drink water, and log what sparked it so patterns stay clear.`;
   }
 
   if (moduleId === "behaviour") {
-    return `Activity note saved in your Behaviour Insights tab for "${username}". Track start time, focus duration, and distractions across a few days to spot patterns.${modeNote}`;
+    return `Activity note saved in your Behaviour Insights tab for "${username}". Track start time, focus duration, and distractions across a few days to spot patterns.`;
   }
 
   if (moduleId === "overview") {
     const counts = (["budget", "academics", "events", "recovery", "behaviour"] as ModuleId[]).map(
       (id) => `• ${id}: ${getStandaloneHistory(id).length} saved message(s)`,
     );
-    return [`Local overview for "${username}" (saved on this device):`, ...counts].join("\n") + modeNote;
+    return [`Local overview for "${username}" (saved on this device):`, ...counts].join("\n");
   }
 
-  return `Saved in your Assistant tab for "${username}". Live AI generation requires a running FastAPI/Ollama backend — connect your hosted backend URL on the sign-in screen (or open JARVIS on your Mac) for full AI answers.${modeNote}`;
+  return `Saved in your Assistant tab for "${username}". Live AI generation requires a running FastAPI/Ollama backend — connect your hosted backend URL on the sign-in screen (or open JARVIS on your Mac) for full AI answers.`;
 }
 
 export async function sendStandaloneTurn(moduleId: ModuleId, message: string): Promise<ChatMessage> {
