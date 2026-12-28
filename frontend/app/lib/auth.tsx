@@ -12,7 +12,14 @@ import {
 } from "./jarvis-chat";
 
 export const STATIC_HOST_MESSAGE =
-  "GitHub Pages only hosts the UI, not the JARVIS backend. Open http://localhost:3000 on your Mac, run ./start-tunnel.sh for an HTTPS link, or connect a backend URL below.";
+  "GitHub Pages only hosts the UI, not the JARVIS backend. Open http://localhost:3000 on your Mac, open your ./start-tunnel.sh HTTPS link directly, or connect an HTTPS backend URL below.";
+
+class ServerUnreachableError extends Error {
+  constructor(message = "Could not reach the JARVIS server. Please check your connection.") {
+    super(message);
+    this.name = "ServerUnreachableError";
+  }
+}
 
 export type AuthUser = {
   id: string;
@@ -62,6 +69,7 @@ export const resetSchema = z.object({
 type AuthContextValue = {
   user: AuthUser | null;
   loading: boolean;
+  serverUnreachable: boolean;
   refreshUser: () => Promise<AuthUser | null>;
   login: (userId: string, password: string) => Promise<AuthUser>;
   signup: (userId: string, password: string, displayName?: string) => Promise<{ user: AuthUser }>;
@@ -94,14 +102,18 @@ async function authRequest<T>(path: string, init?: RequestInit): Promise<T> {
     });
   } catch (caught) {
     if (base && caught instanceof TypeError && !isStaticPagesHost()) {
-      response = await fetch(path, {
-        ...init,
-        headers,
-        credentials: "include",
-        cache: "no-store",
-      });
+      try {
+        response = await fetch(path, {
+          ...init,
+          headers,
+          credentials: "include",
+          cache: "no-store",
+        });
+      } catch {
+        throw new ServerUnreachableError();
+      }
     } else {
-      throw new Error("Could not reach the JARVIS server. Please check your connection.");
+      throw new ServerUnreachableError();
     }
   }
 
@@ -141,20 +153,28 @@ export async function verifyEmailRequest(token: string): Promise<void> {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [serverUnreachable, setServerUnreachable] = useState(false);
 
   const refreshUser = useCallback(async () => {
     if (isStaticBackendMissing()) {
       clearCsrfToken();
       setUser(null);
+      setServerUnreachable(false);
       setLoading(false);
       return null;
     }
     try {
       const data = await authRequest<{ user: AuthUser; csrf_token?: string }>("/auth/me");
       if (data.csrf_token) setCsrfToken(data.csrf_token);
+      setServerUnreachable(false);
       setUser(data.user);
       return data.user;
-    } catch {
+    } catch (caught) {
+      if (caught instanceof ServerUnreachableError) {
+        setServerUnreachable(true);
+      } else {
+        setServerUnreachable(false);
+      }
       clearCsrfToken();
       setUser(null);
       return null;
@@ -175,6 +195,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (!active) return;
         clearCsrfToken();
         setUser(null);
+        setServerUnreachable(false);
         setLoading(false);
       });
       return () => {
@@ -186,10 +207,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .then((data) => {
         if (!active) return;
         if (data.csrf_token) setCsrfToken(data.csrf_token);
+        setServerUnreachable(false);
         setUser(data.user);
       })
-      .catch(() => {
+      .catch((caught: unknown) => {
         if (!active) return;
+        setServerUnreachable(caught instanceof ServerUnreachableError);
         clearCsrfToken();
         setUser(null);
       })
@@ -203,23 +226,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const login = useCallback(async (userId: string, password: string) => {
-    const data = await authRequest<{ user: AuthUser; csrf_token?: string }>("/auth/login", {
-      method: "POST",
-      body: JSON.stringify({ user_id: userId, password }),
-    });
-    if (data.csrf_token) setCsrfToken(data.csrf_token);
-    setUser(data.user);
-    return data.user;
+    try {
+      const data = await authRequest<{ user: AuthUser; csrf_token?: string }>("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ user_id: userId, password }),
+      });
+      if (data.csrf_token) setCsrfToken(data.csrf_token);
+      setServerUnreachable(false);
+      setUser(data.user);
+      return data.user;
+    } catch (caught) {
+      setServerUnreachable(caught instanceof ServerUnreachableError);
+      throw caught;
+    }
   }, []);
 
   const signup = useCallback(async (userId: string, password: string, displayName?: string) => {
-    const data = await authRequest<{ user: AuthUser; csrf_token?: string }>("/auth/signup", {
-      method: "POST",
-      body: JSON.stringify({ user_id: userId, password, display_name: displayName?.trim() || undefined }),
-    });
-    if (data.csrf_token) setCsrfToken(data.csrf_token);
-    setUser(data.user);
-    return { user: data.user };
+    try {
+      const data = await authRequest<{ user: AuthUser; csrf_token?: string }>("/auth/signup", {
+        method: "POST",
+        body: JSON.stringify({ user_id: userId, password, display_name: displayName?.trim() || undefined }),
+      });
+      if (data.csrf_token) setCsrfToken(data.csrf_token);
+      setServerUnreachable(false);
+      setUser(data.user);
+      return { user: data.user };
+    } catch (caught) {
+      setServerUnreachable(caught instanceof ServerUnreachableError);
+      throw caught;
+    }
   }, []);
 
   const logout = useCallback(async () => {
@@ -239,8 +274,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, loading, refreshUser, login, signup, logout, resendVerification }),
-    [user, loading, refreshUser, login, signup, logout, resendVerification]
+    () => ({ user, loading, serverUnreachable, refreshUser, login, signup, logout, resendVerification }),
+    [user, loading, serverUnreachable, refreshUser, login, signup, logout, resendVerification]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -76,6 +76,15 @@ export function clearConfiguredApiUrl(): void {
   }
 }
 
+export function getSavedApiUrl(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return localStorage.getItem("jarvis_api_url")?.trim() || "";
+  } catch {
+    return "";
+  }
+}
+
 export function getApiBase(): string {
   const envUrl =
     process.env.NEXT_PUBLIC_API_URL ||

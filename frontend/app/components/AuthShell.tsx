@@ -3,8 +3,14 @@
 import { useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { STATIC_HOST_MESSAGE } from "../lib/auth";
-import { isStaticBackendMissing, setConfiguredApiUrl } from "../lib/jarvis-chat";
+import { STATIC_HOST_MESSAGE, useAuth } from "../lib/auth";
+import {
+  clearConfiguredApiUrl,
+  getSavedApiUrl,
+  isStaticBackendMissing,
+  isStaticPagesHost,
+  setConfiguredApiUrl,
+} from "../lib/jarvis-chat";
 import { Icon } from "./Icon";
 
 const emptySubscribe = () => () => {};
@@ -21,11 +27,23 @@ export function AuthShell({
   footer?: React.ReactNode;
 }) {
   const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+  const { serverUnreachable } = useAuth();
+  const isStatic = useSyncExternalStore(
+    emptySubscribe,
+    () => isStaticPagesHost(),
+    () => false,
+  );
   const staticMissing = useSyncExternalStore(
     emptySubscribe,
     () => isStaticBackendMissing(),
     () => false,
   );
+  const savedUrl = useSyncExternalStore(
+    emptySubscribe,
+    () => getSavedApiUrl(),
+    () => "",
+  );
+  const showServerForm = staticMissing || (isStatic && serverUnreachable);
   const [serverUrl, setServerUrl] = useState("");
   const [serverError, setServerError] = useState("");
 
@@ -38,6 +56,11 @@ export function AuthShell({
     } catch (caught) {
       setServerError(caught instanceof Error ? caught.message : "Enter a valid HTTPS server URL.");
     }
+  }
+
+  function handleClearSavedUrl() {
+    clearConfiguredApiUrl();
+    window.location.reload();
   }
 
   return (
@@ -61,7 +84,7 @@ export function AuthShell({
           <p>{subtitle}</p>
         </div>
 
-        {staticMissing && (
+        {showServerForm && (
           <form className="auth-form" onSubmit={handleConnect} noValidate style={{ marginBottom: 16 }}>
             <div
               className="auth-status"
@@ -74,9 +97,12 @@ export function AuthShell({
                 background: "color-mix(in srgb, var(--solid) 75%, transparent)",
                 fontSize: 13,
                 lineHeight: 1.45,
+                overflowWrap: "anywhere",
               }}
             >
-              {STATIC_HOST_MESSAGE}
+              {serverUnreachable && savedUrl
+                ? `Saved backend URL (${savedUrl}) could not be reached. Clear it or enter a working HTTPS backend URL — or open your ./start-tunnel.sh link directly.`
+                : STATIC_HOST_MESSAGE}
             </div>
             {serverError && <div className="auth-error" role="alert">{serverError}</div>}
             <div className="auth-field">
@@ -94,6 +120,16 @@ export function AuthShell({
                 />
                 <button type="submit" className="auth-toggle">Connect</button>
               </div>
+              {savedUrl && (
+                <button
+                  type="button"
+                  className="auth-link"
+                  onClick={handleClearSavedUrl}
+                  style={{ alignSelf: "flex-start", background: "none", border: 0, padding: 0, cursor: "pointer", fontSize: 12.5 }}
+                >
+                  Clear saved URL
+                </button>
+              )}
             </div>
           </form>
         )}
