@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MODULE_BY_ID } from "./modules";
 import type { ModuleId } from "./modules";
+import {
+  getStandaloneHistory,
+  resetStandaloneThread,
+  sendStandaloneTurn,
+} from "./standalone-store";
 
 export type ChatMessage = {
   id: string;
@@ -147,6 +152,10 @@ export function isStaticBackendMissing(): boolean {
   return isStaticPagesHost() && !getApiBase();
 }
 
+export function isStandaloneMode(): boolean {
+  return isStaticBackendMissing();
+}
+
 export function getWsBase(): string {
   const api = getApiBase();
   return api.replace(/^http:/, "ws:").replace(/^https:/, "wss:");
@@ -214,6 +223,9 @@ async function responseError(response: Response): Promise<Error> {
 }
 
 export async function fetchHistory(moduleId: ModuleId): Promise<ChatMessage[]> {
+  if (isStandaloneMode()) {
+    return getStandaloneHistory(moduleId);
+  }
   const data = await http<RawMessage[] | { messages?: RawMessage[] }>(`${threadPath(moduleId)}/messages`);
   const list = Array.isArray(data) ? data : data.messages ?? [];
   return list.map((raw) => normalise(raw, "assistant"));
@@ -228,6 +240,11 @@ export async function sendTurn(
   onDelta?: (token: string) => void,
   onReplace?: (text: string) => void
 ): Promise<ChatMessage> {
+  if (isStandaloneMode()) {
+    const msg = await sendStandaloneTurn(moduleId, message);
+    onReplace?.(msg.content);
+    return msg;
+  }
   const streamPath = `${threadPath(moduleId)}/stream`;
   const directUrl = `${getApiBase()}${streamPath}`;
   const fallbackPost = async () => {
@@ -343,10 +360,17 @@ export async function sendTurn(
 }
 
 export async function resetThread(moduleId: ModuleId): Promise<void> {
+  if (isStandaloneMode()) {
+    resetStandaloneThread(moduleId);
+    return;
+  }
   await http(threadPath(moduleId), { method: "DELETE" });
 }
 
 export async function checkHealth(): Promise<void> {
+  if (isStandaloneMode()) {
+    return;
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3500);
   try {

@@ -6,10 +6,16 @@ import {
   clearCsrfToken,
   getApiBase,
   getCsrfToken,
+  isStandaloneMode,
   isStaticBackendMissing,
   isStaticPagesHost,
   setCsrfToken,
 } from "./jarvis-chat";
+import {
+  getStandaloneUser,
+  signInStandalone,
+  signOutStandalone,
+} from "./standalone-store";
 
 export const STATIC_HOST_MESSAGE =
   "GitHub Pages only hosts the UI, not the JARVIS backend. Open http://localhost:3000 on your Mac, open your ./start-tunnel.sh HTTPS link directly, or connect an HTTPS backend URL below.";
@@ -69,8 +75,10 @@ export const resetSchema = z.object({
 type AuthContextValue = {
   user: AuthUser | null;
   loading: boolean;
+  standalone: boolean;
   serverUnreachable: boolean;
   refreshUser: () => Promise<AuthUser | null>;
+  enterStandalone: (userId: string) => AuthUser;
   login: (userId: string, password: string) => Promise<AuthUser>;
   signup: (userId: string, password: string, displayName?: string) => Promise<{ user: AuthUser }>;
   logout: () => Promise<void>;
@@ -153,16 +161,20 @@ export async function verifyEmailRequest(token: string): Promise<void> {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [standalone, setStandalone] = useState(false);
   const [serverUnreachable, setServerUnreachable] = useState(false);
 
   const refreshUser = useCallback(async () => {
-    if (isStaticBackendMissing()) {
+    if (isStandaloneMode()) {
       clearCsrfToken();
-      setUser(null);
+      const localUser = getStandaloneUser();
+      setStandalone(true);
+      setUser(localUser);
       setServerUnreachable(false);
       setLoading(false);
-      return null;
+      return localUser;
     }
+    setStandalone(false);
     try {
       const data = await authRequest<{ user: AuthUser; csrf_token?: string }>("/auth/me");
       if (data.csrf_token) setCsrfToken(data.csrf_token);
@@ -186,15 +198,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let active = true;
     const onUnauthorized = () => {
+      if (isStandaloneMode()) return;
       clearCsrfToken();
       setUser(null);
     };
     window.addEventListener("jarvis:unauthorized", onUnauthorized);
-    if (isStaticBackendMissing()) {
+    if (isStandaloneMode()) {
       Promise.resolve().then(() => {
         if (!active) return;
         clearCsrfToken();
-        setUser(null);
+        setStandalone(true);
+        setUser(getStandaloneUser());
         setServerUnreachable(false);
         setLoading(false);
       });
@@ -207,11 +221,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .then((data) => {
         if (!active) return;
         if (data.csrf_token) setCsrfToken(data.csrf_token);
+        setStandalone(false);
         setServerUnreachable(false);
         setUser(data.user);
       })
       .catch((caught: unknown) => {
         if (!active) return;
+        setStandalone(false);
         setServerUnreachable(caught instanceof ServerUnreachableError);
         clearCsrfToken();
         setUser(null);
@@ -223,6 +239,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       active = false;
       window.removeEventListener("jarvis:unauthorized", onUnauthorized);
     };
+  }, []);
+
+  const enterStandalone = useCallback((userId: string) => {
+    const localUser = signInStandalone(userId);
+    setStandalone(true);
+    setServerUnreachable(false);
+    setUser(localUser);
+    return localUser;
   }, []);
 
   const login = useCallback(async (userId: string, password: string) => {
@@ -258,6 +282,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
+    if (isStandaloneMode()) {
+      signOutStandalone();
+      clearCsrfToken();
+      setUser(null);
+      return;
+    }
     try {
       await authRequest("/auth/logout", { method: "POST" });
     } catch {
@@ -274,8 +304,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, loading, serverUnreachable, refreshUser, login, signup, logout, resendVerification }),
-    [user, loading, serverUnreachable, refreshUser, login, signup, logout, resendVerification]
+    () => ({
+      user,
+      loading,
+      standalone,
+      serverUnreachable,
+      refreshUser,
+      enterStandalone,
+      login,
+      signup,
+      logout,
+      resendVerification,
+    }),
+    [user, loading, standalone, serverUnreachable, refreshUser, enterStandalone, login, signup, logout, resendVerification]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
