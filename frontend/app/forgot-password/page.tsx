@@ -1,15 +1,36 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AuthShell } from "../components/AuthShell";
-import { forgotPasswordRequest, forgotSchema } from "../lib/auth";
+import { forgotPasswordRequest, forgotSchema, useAuth } from "../lib/auth";
 
 export default function ForgotPasswordPage() {
+  const router = useRouter();
+  const { loading, standalone } = useAuth();
   const [userId, setUserId] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!loading && standalone) {
+      router.replace("/login");
+    }
+  }, [loading, standalone, router]);
+
+  if (standalone) {
+    return (
+      <AuthShell
+        title="Reset password."
+        subtitle="Passwords are not used in standalone browser mode."
+        footer={<Link href="/login" className="auth-link strong">Back to sign in</Link>}
+      >
+        <div className="auth-status" role="status">Redirecting to User ID sign in…</div>
+      </AuthShell>
+    );
+  }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();

@@ -3,8 +3,14 @@
 import { useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { STATIC_HOST_MESSAGE } from "../lib/auth";
-import { isStaticBackendMissing, setConfiguredApiUrl } from "../lib/jarvis-chat";
+import { STATIC_HOST_MESSAGE, useAuth } from "../lib/auth";
+import {
+  clearConfiguredApiUrl,
+  getSavedApiUrl,
+  isStaticBackendMissing,
+  isStaticPagesHost,
+  setConfiguredApiUrl,
+} from "../lib/jarvis-chat";
 import { Icon } from "./Icon";
 
 const emptySubscribe = () => () => {};
@@ -21,11 +27,23 @@ export function AuthShell({
   footer?: React.ReactNode;
 }) {
   const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+  const { serverUnreachable } = useAuth();
+  const isStatic = useSyncExternalStore(
+    emptySubscribe,
+    () => isStaticPagesHost(),
+    () => false,
+  );
   const staticMissing = useSyncExternalStore(
     emptySubscribe,
     () => isStaticBackendMissing(),
     () => false,
   );
+  const savedUrl = useSyncExternalStore(
+    emptySubscribe,
+    () => getSavedApiUrl(),
+    () => "",
+  );
+  const showServerForm = staticMissing || (isStatic && serverUnreachable);
   const [serverUrl, setServerUrl] = useState("");
   const [serverError, setServerError] = useState("");
 
@@ -38,6 +56,11 @@ export function AuthShell({
     } catch (caught) {
       setServerError(caught instanceof Error ? caught.message : "Enter a valid HTTPS server URL.");
     }
+  }
+
+  function handleClearSavedUrl() {
+    clearConfiguredApiUrl();
+    window.location.reload();
   }
 
   return (
@@ -61,44 +84,85 @@ export function AuthShell({
           <p>{subtitle}</p>
         </div>
 
-        {staticMissing && (
-          <form className="auth-form" onSubmit={handleConnect} noValidate style={{ marginBottom: 16 }}>
-            <div
-              className="auth-status"
-              role="status"
-              style={{
-                textAlign: "left",
-                padding: "10px 14px",
-                borderRadius: 14,
-                border: "1px solid var(--line)",
-                background: "color-mix(in srgb, var(--solid) 75%, transparent)",
-                fontSize: 13,
-                lineHeight: 1.45,
-              }}
-            >
-              {STATIC_HOST_MESSAGE}
-            </div>
-            {serverError && <div className="auth-error" role="alert">{serverError}</div>}
-            <div className="auth-field">
-              <label htmlFor="jarvis-server-url">Backend Server URL</label>
-              <div className="auth-password-wrap">
-                <input
-                  id="jarvis-server-url"
-                  name="server_url"
-                  type="url"
-                  placeholder="https://your-tunnel.trycloudflare.com"
-                  value={serverUrl}
-                  onChange={(e) => setServerUrl(e.target.value)}
-                  style={{ paddingRight: 96 }}
-                  required
-                />
-                <button type="submit" className="auth-toggle">Connect</button>
+        {showServerForm &&
+          (serverUnreachable && isStatic ? (
+            <form className="auth-form" onSubmit={handleConnect} noValidate style={{ marginBottom: 16 }}>
+              <div
+                className="auth-status"
+                role="status"
+                style={{
+                  textAlign: "left",
+                  padding: "10px 14px",
+                  borderRadius: 14,
+                  border: "1px solid var(--line)",
+                  background: "color-mix(in srgb, var(--solid) 75%, transparent)",
+                  fontSize: 13,
+                  lineHeight: 1.45,
+                  overflowWrap: "anywhere",
+                }}
+              >
+                {savedUrl
+                  ? `Saved backend URL (${savedUrl}) could not be reached. Switch to standalone User-ID mode or connect a working HTTPS backend below.`
+                  : STATIC_HOST_MESSAGE}
               </div>
-            </div>
-          </form>
-        )}
+              {serverError && <div className="auth-error" role="alert">{serverError}</div>}
+              <div className="auth-field">
+                <label htmlFor="jarvis-server-url">Backend Server URL</label>
+                <div className="auth-password-wrap">
+                  <input
+                    id="jarvis-server-url"
+                    name="server_url"
+                    type="url"
+                    placeholder="https://jarvis-backend.onrender.com"
+                    value={serverUrl}
+                    onChange={(e) => setServerUrl(e.target.value)}
+                    style={{ paddingRight: 96 }}
+                    required
+                  />
+                  <button type="submit" className="auth-toggle">Connect</button>
+                </div>
+                {savedUrl && (
+                  <button
+                    type="button"
+                    className="auth-link strong"
+                    onClick={handleClearSavedUrl}
+                    style={{ alignSelf: "flex-start", background: "none", border: 0, padding: 0, cursor: "pointer", fontSize: 12.5 }}
+                  >
+                    Use standalone mode (User ID only)
+                  </button>
+                )}
+              </div>
+            </form>
+          ) : null)}
 
         {children}
+
+        {staticMissing && (
+          <details style={{ marginTop: 14, fontSize: 12.5, color: "var(--muted)" }}>
+            <summary style={{ cursor: "pointer", textAlign: "center" }}>
+              Connect hosted backend (optional)
+            </summary>
+            <form className="auth-form" onSubmit={handleConnect} noValidate style={{ marginTop: 10 }}>
+              {serverError && <div className="auth-error" role="alert">{serverError}</div>}
+              <div className="auth-field">
+                <label htmlFor="jarvis-server-url-opt">Backend Server URL</label>
+                <div className="auth-password-wrap">
+                  <input
+                    id="jarvis-server-url-opt"
+                    name="server_url"
+                    type="url"
+                    placeholder="https://jarvis-backend.onrender.com"
+                    value={serverUrl}
+                    onChange={(e) => setServerUrl(e.target.value)}
+                    style={{ paddingRight: 96 }}
+                    required
+                  />
+                  <button type="submit" className="auth-toggle">Connect</button>
+                </div>
+              </div>
+            </form>
+          </details>
+        )}
 
         {footer && <div className="auth-footer">{footer}</div>}
 

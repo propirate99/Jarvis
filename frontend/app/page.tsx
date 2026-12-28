@@ -90,7 +90,7 @@ function ModulePage({
 
 export default function Home() {
   const router = useRouter();
-  const { user, loading: authLoading, logout } = useAuth();
+  const { user, loading: authLoading, standalone, logout } = useAuth();
   const [activeId, setActiveId] = useState<ModuleId>("overview");
   const [visited, setVisited] = useState<ModuleId[]>(["overview"]);
   const [backendStatus, setBackendStatus] = useState<"checking" | "online" | "offline">("checking");
@@ -201,7 +201,13 @@ export default function Home() {
 
   const userInitial = (user.display_name || user.username || "U").trim().charAt(0).toUpperCase();
   const activeIndex = Math.max(0, MODULES.findIndex((module) => module.id === activeId));
-  const statusText = backendStatus === "online" ? "Service online" : backendStatus === "checking" ? "Connecting" : "Offline";
+  const statusText = standalone
+    ? "Local mode"
+    : backendStatus === "online"
+      ? "Service online"
+      : backendStatus === "checking"
+        ? "Connecting"
+        : "Offline";
 
   return (
     <main className="app">
@@ -271,7 +277,7 @@ export default function Home() {
                 <div className="account-menu" role="menu" aria-label="Account options">
                   <div className="account-meta">
                     <strong>{user.display_name}</strong>
-                    <span>ID: {user.username}</span>
+                    <span>ID: {user.username}{standalone ? " (local)" : ""}</span>
                   </div>
                   <button
                     type="button"

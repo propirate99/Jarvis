@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: jarvis-backend
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: JARVIS_ENV
+        value: production
+      - key: JARVIS_WEB_ORIGIN
+        value: https://propirate99.github.io
+      - key: JARVIS_CROSS_ORIGIN_COOKIES
+        value: "true"
+      - key: JARVIS_COOKIE_SECURE
+        value: "true"
+      - key: JARVIS_SKIP_DOTENV
+        value: "1"
+      # Note: Render's free tier filesystem is ephemeral across redeploys.
+      # For persistent multi-device SQLite data, attach a Render Disk mounted at /var/data.
+      - key: JARVIS_DB_PATH
+        value: /var/data/jarvis.db
+      # Set your production 32-byte Fernet key in the Render dashboard (do NOT commit it).
+      - key: JARVIS_ENCRYPTION_KEY
+        sync: false
+      # Optional: set to a hosted Ollama-compatible /api/chat endpoint if you want cloud LLM replies.
+      - key: OLLAMA_CHAT_URL
+        sync: false
+      - key: OLLAMA_MODEL
+        value: llama3.2:1b

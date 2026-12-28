@@ -9,7 +9,7 @@ import { signupSchema, useAuth } from "../lib/auth";
 
 export default function SignupPage() {
   const router = useRouter();
-  const { user, loading, signup } = useAuth();
+  const { user, loading, standalone, signup } = useAuth();
   const [userId, setUserId] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
@@ -20,8 +20,10 @@ export default function SignupPage() {
   useEffect(() => {
     if (!loading && user) {
       router.replace("/");
+    } else if (!loading && standalone) {
+      router.replace("/login");
     }
-  }, [loading, user, router]);
+  }, [loading, user, standalone, router]);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -47,10 +49,10 @@ export default function SignupPage() {
     }
   }
 
-  if (loading || user) {
+  if (loading || user || standalone) {
     return (
-      <AuthShell title="Create account." subtitle="Checking your session…">
-        <div className="auth-status" role="status">Loading workspace…</div>
+      <AuthShell title="Create account." subtitle={standalone ? "No signup needed in standalone mode…" : "Checking your session…"}>
+        <div className="auth-status" role="status">{standalone ? "Redirecting to User ID sign in…" : "Loading workspace…"}</div>
       </AuthShell>
     );
   }
